@@ -1,24 +1,12 @@
 <div align="center">
 
-<img src="frontend/assets/img/icon.png" alt="Geoventure" width="112" height="112">
+# 🚀 Nexus Launcher
 
-# Geoventure Launcher
+**Launcher officiel de Geoventure-MC (Rust / Tauri 2)** — multi-instances, Java et mods automatiques (Windows, macOS, Linux).
 
-**Le launcher officiel du serveur Minecraft [Geoventure](https://geoventure.fr).**
-Installe le jeu, Forge et le modpack en un clic, puis vous connecte directement au serveur.
+![Version](https://img.shields.io/badge/Version-2.0.22-f59e0b?style=flat-square) ![Rust](https://img.shields.io/badge/Rust-Tauri%202-dea584?style=flat-square&logo=rust&logoColor=white) ![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20Forge-4ade80?style=flat-square) ![Plateformes](https://img.shields.io/badge/Plateformes-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-0b0f14?style=flat-square)
 
-[![Build](https://github.com/Geoventure-MC/Launcher-v3/actions/workflows/rust-release.yml/badge.svg?branch=master)](https://github.com/Geoventure-MC/Launcher-v3/actions/workflows/rust-release.yml)
-![Rust](https://img.shields.io/badge/Rust-Tauri%202-dea584?logo=rust&logoColor=white)
-![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20·%20Forge-4ade80?logo=curseforge&logoColor=white)
-![Plateformes](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-0b0f14)
-[![Licence](https://img.shields.io/badge/licence-CC%20BY--NC%204.0-lightgrey)](LICENSE.md)
-
-[**Télécharger**](https://github.com/Geoventure-MC/Launcher-v3/releases) ·
-[Site](https://geoventure.fr) ·
-[Discord](https://discord.gg/GYc4rpSfgy) ·
-[Signaler un problème](https://github.com/Geoventure-MC/Launcher-v3/issues)
-
-<img src="docs/images/accueil.png" alt="Accueil du launcher Geoventure" width="880">
+[Site](https://geoventure.fr) · [Rejoindre](https://geoventure.fr/join) · [Wiki](https://geoventure.fr/guide) · [Discord](https://discord.gg/GYc4rpSfgy)
 
 </div>
 
