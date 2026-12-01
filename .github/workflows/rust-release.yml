@@ -163,6 +163,28 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
+      # Jusqu'à la 2.0.17, le paquet s'appelait geoventure-launcher ; il s'appelle nexus-launcher depuis
+      # le changement de nom et installe les mêmes fichiers. Sans Conflicts/Replaces, dpkg refuse
+      # d'écraser /usr/bin/geoventure-launcher. Ce contrôle installe la 2.0.17 puis le nouveau paquet.
+      # En cas d'échec, publish-updater ne tourne pas : les launchers ne reçoivent pas cette version.
+      - name: Mise à niveau Debian depuis l'ancien paquet geoventure-launcher
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download rust-v2.0.17 --repo "${{ github.repository }}" --pattern '*.deb' --dir /tmp/ancien
+          nouveau=$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)
+          dpkg-deb --field "$nouveau" Package Version Conflicts Replaces
+          sudo apt-get install -y /tmp/ancien/*.deb
+          sudo apt-get install -y "$nouveau"
+          dpkg -s nexus-launcher | grep -q '^Status: install ok installed'
+          if dpkg -s geoventure-launcher 2>/dev/null | grep -q '^Status: install ok installed'; then
+            echo "::error::l'ancien paquet geoventure-launcher est resté installé"; exit 1
+          fi
+          test -x /usr/bin/geoventure-launcher
+          echo "Mise à niveau 2.0.17 -> $(dpkg-query -W -f='${Version}' nexus-launcher) : OK"
 
   publish-updater:
     needs: build
