@@ -175,9 +175,13 @@ jobs:
         run: |
           set -euo pipefail
           gh release download rust-v2.0.17 --repo "${{ github.repository }}" --pattern '*.deb' --dir /tmp/ancien
-          nouveau=$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)
+          # Le nom produit par Tauri contient une espace (« Nexus Launcher_… ») : apt ne le reconnaît
+          # pas comme un fichier. Copie sous un chemin absolu sans espace.
+          for f in src-tauri/target/release/bundle/deb/*.deb; do cp "$f" /tmp/nouveau.deb; break; done
+          nouveau=/tmp/nouveau.deb
           dpkg-deb --field "$nouveau" Package Version Conflicts Replaces
-          sudo apt-get install -y /tmp/ancien/*.deb
+          for f in /tmp/ancien/*.deb; do cp "$f" /tmp/ancien.deb; break; done
+          sudo apt-get install -y /tmp/ancien.deb
           sudo apt-get install -y "$nouveau"
           dpkg -s nexus-launcher | grep -q '^Status: install ok installed'
           if dpkg -s geoventure-launcher 2>/dev/null | grep -q '^Status: install ok installed'; then
