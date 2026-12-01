@@ -15,7 +15,7 @@ Installe le jeu, Forge et le modpack en un clic, puis vous connecte directement 
 
 [**Télécharger**](https://github.com/Geoventure-MC/Launcher-v3/releases) ·
 [Site](https://geoventure.fr) ·
-[Discord](https://discord.gg/VCmNXHvf77) ·
+[Discord](https://discord.gg/GYc4rpSfgy) ·
 [Signaler un problème](https://github.com/Geoventure-MC/Launcher-v3/issues)
 
 <img src="docs/images/accueil.png" alt="Accueil du launcher Geoventure" width="880">
