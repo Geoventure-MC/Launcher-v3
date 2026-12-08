@@ -11,7 +11,7 @@ use crate::install::{apply_forge_window_settings, InstallProgress, Installer};
 use crate::java::probe_java_version;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use crate::forge::{resolve_installed_forge_plan, ForgeResolveRequest};
+use crate::forge::{resolve_installed_loader_plan, ForgeResolveRequest};
 use crate::java::{detect_installed_jdks, resolve_java17, JavaInstallation};
 use crate::launch::{
     build_forge_1_20_1_args, build_performance_profile, recommend_profile, resolve_game_directory,
@@ -807,15 +807,32 @@ async fn run_launch(
         None => Box::pin(installer.install_java(&vanilla)).await?,
     };
 
-    // 3. Forge
-    let use_forge = req.loader_enable && req.loader_type.eq_ignore_ascii_case("forge");
-    if use_forge {
-        Box::pin(installer.install_forge(&req.mc_version, &req.loader_build, &java_path, &vanilla)).await?;
-    } else if req.loader_enable {
+    // 3. Loader (Forge, NeoForge, Fabric ou Vanilla)
+    let loader_kind = if !req.loader_enable || req.loader_type.eq_ignore_ascii_case("vanilla") {
+        "vanilla"
+    } else if req.loader_type.eq_ignore_ascii_case("forge") {
+        "forge"
+    } else if req.loader_type.eq_ignore_ascii_case("neoforge") {
+        "neoforge"
+    } else if req.loader_type.eq_ignore_ascii_case("fabric") {
+        "fabric"
+    } else {
         return Err(LauncherError::InvalidLaunchConfig(format!(
-            "Loader « {} » pas encore pris en charge par ce launcher (Forge uniquement).",
+            "Loader « {} » non pris en charge par ce launcher (Forge, NeoForge, Fabric ou Vanilla uniquement).",
             req.loader_type
         )));
+    };
+    match loader_kind {
+        "forge" => {
+            Box::pin(installer.install_forge(&req.mc_version, &req.loader_build, &java_path, &vanilla)).await?;
+        }
+        "neoforge" => {
+            Box::pin(installer.install_neoforge(&req.mc_version, &req.loader_build, &java_path, &vanilla)).await?;
+        }
+        "fabric" => {
+            Box::pin(installer.install_fabric(&req.mc_version, &req.loader_build)).await?;
+        }
+        _ => {}
     }
 
     // 4. Modpack du panel
@@ -883,7 +900,7 @@ async fn run_launch(
             );
         }
         Err(err) => {
-            if !game_dir.join("mods").is_dir() {
+            if loader_kind != "vanilla" && !game_dir.join("mods").is_dir() {
                 return Err(err);
             }
             emit_log(
@@ -895,7 +912,7 @@ async fn run_launch(
             );
         }
     }
-    if use_forge {
+    if loader_kind == "forge" {
         let ok = apply_forge_window_settings(&game_dir);
         emit_log(
             app,
@@ -915,21 +932,25 @@ async fn run_launch(
     }
 
     // 5. Lancement
-    let plan = resolve_installed_forge_plan(&ForgeResolveRequest {
-        game_dir: game_dir.clone(),
-        mc_version: req.mc_version.clone(),
-        loader_build: req.loader_build.clone(),
-        username: req.username.clone(),
-        uuid: req.uuid.clone(),
-        access_token: req.access_token.clone(),
-        ram_min_gb: req.ram_min_gb,
-        ram_max_gb: req.ram_max_gb,
-        extra_jvm_args: req.extra_jvm_args.clone(),
-        server_host: req.server_host.clone(),
-        server_port: req.server_port,
-        width: req.width,
-        height: req.height,
-    })?;
+    let plan = resolve_installed_loader_plan(
+        &ForgeResolveRequest {
+            game_dir: game_dir.clone(),
+            mc_version: req.mc_version.clone(),
+            loader_build: req.loader_build.clone(),
+            username: req.username.clone(),
+            uuid: req.uuid.clone(),
+            access_token: req.access_token.clone(),
+            ram_min_gb: req.ram_min_gb,
+            ram_max_gb: req.ram_max_gb,
+            extra_jvm_args: req.extra_jvm_args.clone(),
+            server_host: req.server_host.clone(),
+            server_port: req.server_port,
+            width: req.width,
+            height: req.height,
+        },
+        &req.loader_type,
+        req.loader_enable,
+    )?;
     if !plan.missing_libraries.is_empty() {
         return Err(LauncherError::InvalidLaunchConfig(format!(
             "{} librairie(s) manquante(s) après installation (ex. {}). Utilisez « Réparer » dans les réglages.",
@@ -1552,8 +1573,15 @@ pub async fn collect_diagnostic(app: AppHandle, state: State<'_, AppState>, req:
 
     let _ = writeln!(r, "\n--- Installation ---");
     let count = |p: &std::path::Path| std::fs::read_dir(p).map(|d| d.count()).unwrap_or(0);
-    let _ = writeln!(r, "versions/ : {} · libraries/ : {} · loader/forge/versions : {}",
-        count(&game_dir.join("versions")), count(&game_dir.join("libraries")), count(&game_dir.join("loader/forge/versions")));
+    let _ = writeln!(
+        r,
+        "versions/ : {} · libraries/ : {} · loaders : forge={}, neoforge={}, fabric={}",
+        count(&game_dir.join("versions")),
+        count(&game_dir.join("libraries")),
+        count(&game_dir.join("loader/forge/versions")),
+        count(&game_dir.join("loader/neoforge/versions")),
+        count(&game_dir.join("loader/fabric/versions"))
+    );
     let mods: Vec<String> = std::fs::read_dir(game_dir.join("mods"))
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
         .unwrap_or_default();
@@ -1577,6 +1605,7 @@ pub async fn collect_diagnostic(app: AppHandle, state: State<'_, AppState>, req:
         probe(&http, "Azuriom", &site),
         probe(&http, "Mojang", crate::install::VERSION_MANIFEST_URL),
         probe(&http, "Forge", "https://maven.minecraftforge.net/"),
+        probe(&http, "NeoForge", "https://maven.neoforged.net/"),
     ])
     .await;
     for p in probes {

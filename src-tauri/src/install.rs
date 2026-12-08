@@ -35,6 +35,9 @@ pub const VERSION_MANIFEST_URL: &str =
 pub const JAVA_RUNTIMES_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 pub const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
 pub const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
+pub const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
+pub const FABRIC_META: &str = "https://meta.fabricmc.net/v2/versions/loader";
+pub const FABRIC_MAVEN: &str = "https://maven.fabricmc.net";
 /// Un processeur Forge qui n'écrit plus rien pendant ce délai est arrêté (même garde-fou que
 /// le correctif de l'ancien launcher, où le patch « restait à l'infini »).
 pub const PROCESSOR_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -402,7 +405,11 @@ impl Installer {
         let platform = mojang_java_platform().ok_or_else(|| {
             LauncherError::JavaNotFound("Plateforme non prise en charge par le Java de Mojang".into())
         })?;
-        self.step("java", "Préparation de Java 17");
+        let major = version_json
+            .pointer("/javaVersion/majorVersion")
+            .and_then(Value::as_u64)
+            .unwrap_or(17);
+        self.step("java", &format!("Préparation de Java {major}"));
 
         match self.download_java(&component, platform).await {
             Ok(path) => Ok(path),
@@ -507,8 +514,12 @@ impl Installer {
     // Forge
     // -----------------------------------------------------------------------------------------
 
+    pub fn loader_dir_for(&self, kind: &str) -> PathBuf {
+        self.game_dir.join("loader").join(kind)
+    }
+
     pub fn loader_dir(&self) -> PathBuf {
-        self.game_dir.join("loader").join("forge")
+        self.loader_dir_for("forge")
     }
 
     /// Installe Forge : installeur, librairies, puis processeurs (patch du client).
@@ -608,14 +619,218 @@ impl Installer {
             .await?;
 
         // 4. Processeurs
-        self.run_processors(&profile, &installer, &client_jar, mc_version, java, vanilla_json)
-            .await?;
+        self.run_processors(
+            &loader_dir,
+            "forge-patch",
+            "Patch Forge",
+            &profile,
+            &installer,
+            &client_jar,
+            mc_version,
+            java,
+            vanilla_json,
+        )
+        .await?;
         self.log(LogLevel::Info, format!("Forge {forge_ver} installé ({id})."));
         Ok(id)
     }
 
+    /// Installe NeoForge : installeur officiel Maven, librairies, puis processeurs client.
+    pub async fn install_neoforge(
+        &self,
+        mc_version: &str,
+        loader_build: &str,
+        java: &Path,
+        vanilla_json: &Value,
+    ) -> LauncherResult<String> {
+        let nf_ver = crate::forge::normalize_neoforge_version(mc_version, loader_build);
+        if nf_ver.is_empty()
+            || !nf_ver
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return Err(LauncherError::InvalidLaunchConfig(format!(
+                "Version NeoForge invalide : {loader_build}"
+            )));
+        }
+        let id = crate::forge::neoforge_version_id(mc_version, loader_build);
+        let loader_dir = self.loader_dir_for("neoforge");
+        let libs_dir = loader_dir.join("libraries");
+        self.step("neoforge", &format!("NeoForge {nf_ver}"));
+
+        // 1. Installeur NeoForge
+        let installer_rel = format!("libraries/net/neoforged/installer/neoforge-{nf_ver}-installer.jar");
+        let installer = loader_dir.join(&installer_rel);
+        if !installer.is_file() || open_zip(&installer).is_err() {
+            let url = format!("{NEOFORGE_MAVEN}/{nf_ver}/neoforge-{nf_ver}-installer.jar");
+            let sha1 = self
+                .get_bytes(&format!("{url}.sha1"))
+                .await
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+                .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
+            self.sync(
+                &loader_dir,
+                &[entry(installer_rel.clone(), &url, sha1.as_deref(), None)],
+                VerifyMode::Full,
+                "neoforge",
+                "Installeur NeoForge",
+            )
+            .await?;
+        }
+
+        // 2. Profils (install_profile.json + version.json)
+        let inst = installer.clone();
+        let (profile, version): (Value, Value) = tokio::task::spawn_blocking(move || {
+            let mut zip = open_zip(&inst)?;
+            let profile: Value = serde_json::from_slice(&read_zip_entry(&mut zip, "install_profile.json")?)?;
+            let json_name = profile
+                .get("json")
+                .and_then(Value::as_str)
+                .unwrap_or("/version.json")
+                .trim_start_matches('/')
+                .to_string();
+            let version: Value = serde_json::from_slice(&read_zip_entry(&mut zip, &json_name)?)?;
+            Ok::<_, LauncherError>((profile, version))
+        })
+        .await
+        .map_err(|e| LauncherError::Internal(e.to_string()))??;
+
+        let version_dir = loader_dir.join("versions").join(&id);
+        tokio::fs::create_dir_all(&version_dir).await?;
+        tokio::fs::write(version_dir.join(format!("{id}.json")), serde_json::to_vec_pretty(&version)?).await?;
+        let client_jar = self
+            .game_dir
+            .join("versions")
+            .join(mc_version)
+            .join(format!("{mc_version}.jar"));
+
+        // 3. Jars embarqués dans l'installeur (maven/…) puis librairies
+        let inst = installer.clone();
+        let libs = libs_dir.clone();
+        tokio::task::spawn_blocking(move || extract_maven_dir(&inst, &libs))
+            .await
+            .map_err(|e| LauncherError::Internal(e.to_string()))??;
+
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+        for lib in profile["libraries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(version["libraries"].as_array().into_iter().flatten())
+        {
+            if !rules_allow(lib.get("rules")) {
+                continue;
+            }
+            if let Some(e) = lib.pointer("/downloads/artifact").and_then(|a| artifact_entry("libraries/", a)) {
+                if seen.insert(e.path.clone()) {
+                    files.push(e);
+                }
+            } else if let Some(name) = lib.get("name").and_then(Value::as_str) {
+                if let Some(rel) = maven_path(name) {
+                    let base = lib
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or("https://maven.neoforged.net/releases")
+                        .trim_end_matches('/');
+                    let path = format!("libraries/{rel}");
+                    if seen.insert(path.clone()) {
+                        files.push(entry(path, &format!("{base}/{rel}"), None, None));
+                    }
+                }
+            }
+        }
+        self.sync(&loader_dir, &files, VerifyMode::Full, "neoforge", "Librairies NeoForge")
+            .await?;
+
+        // 4. Processeurs client (MCP_DATA, DOWNLOAD_MOJMAPS, MERGE_MAPPING, jarsplitter, AutoRenamingTool, binarypatcher)
+        self.run_processors(
+            &loader_dir,
+            "neoforge-patch",
+            "Patch NeoForge",
+            &profile,
+            &installer,
+            &client_jar,
+            mc_version,
+            java,
+            vanilla_json,
+        )
+        .await?;
+        self.log(LogLevel::Info, format!("NeoForge {nf_ver} installé ({id})."));
+        Ok(id)
+    }
+
+    /// Installe Fabric : profil JSON officiel + téléchargement des librairies Maven.
+    pub async fn install_fabric(&self, mc_version: &str, loader_build: &str) -> LauncherResult<String> {
+        let fab_ver = crate::forge::normalize_fabric_version(mc_version, loader_build);
+        if fab_ver.is_empty()
+            || !fab_ver
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        {
+            return Err(LauncherError::InvalidLaunchConfig(format!(
+                "Version Fabric invalide : {loader_build}"
+            )));
+        }
+        let id = crate::forge::fabric_version_id(mc_version, loader_build);
+        let loader_dir = self.loader_dir_for("fabric");
+        self.step("fabric", &format!("Fabric {fab_ver}"));
+
+        let version_dir = loader_dir.join("versions").join(&id);
+        let version_path = version_dir.join(format!("{id}.json"));
+        let profile_url = format!("{FABRIC_META}/{mc_version}/{fab_ver}/profile/json");
+        let version: Value = match self.get_json(&profile_url).await {
+            Ok(v) => {
+                tokio::fs::create_dir_all(&version_dir).await?;
+                tokio::fs::write(&version_path, serde_json::to_vec_pretty(&v)?).await?;
+                v
+            }
+            Err(err) => {
+                if version_path.is_file() {
+                    serde_json::from_slice(&tokio::fs::read(&version_path).await?)?
+                } else {
+                    return Err(err);
+                }
+            }
+        };
+
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+        for lib in version["libraries"].as_array().into_iter().flatten() {
+            if !rules_allow(lib.get("rules")) {
+                continue;
+            }
+            let Some(name) = lib.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(rel) = maven_path(name) else {
+                continue;
+            };
+            let base = lib
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or(FABRIC_MAVEN)
+                .trim_end_matches('/');
+            let sha1 = lib.get("sha1").and_then(Value::as_str);
+            let size = lib.get("size").and_then(Value::as_u64);
+            let path = format!("libraries/{rel}");
+            if seen.insert(path.clone()) {
+                files.push(entry(path, &format!("{base}/{rel}"), sha1, size));
+            }
+        }
+        self.sync(&loader_dir, &files, VerifyMode::Full, "fabric", "Librairies Fabric")
+            .await?;
+        self.log(LogLevel::Info, format!("Fabric {fab_ver} installé ({id})."));
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn run_processors(
         &self,
+        loader_dir: &Path,
+        phase: &str,
+        label_prefix: &str,
         profile: &Value,
         installer: &Path,
         client_jar: &Path,
@@ -623,7 +838,6 @@ impl Installer {
         java: &Path,
         vanilla_json: &Value,
     ) -> LauncherResult<()> {
-        let loader_dir = self.loader_dir();
         let libs_dir = loader_dir.join("libraries");
         let tmp_dir = loader_dir.join("installer-data");
 
@@ -709,9 +923,9 @@ impl Installer {
                 .and_then(|i| args.get(i + 1))
                 .cloned()
                 .unwrap_or_else(|| proc_["jar"].as_str().unwrap_or("").to_string());
-            let label = format!("Patch Forge {}/{} : {task}", idx + 1, total);
+            let label = format!("{label_prefix} {}/{} : {task}", idx + 1, total);
             (self.on_progress)(InstallProgress {
-                phase: "forge-patch".into(),
+                phase: phase.into(),
                 label: label.clone(),
                 completed: idx,
                 total,

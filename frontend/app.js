@@ -332,7 +332,15 @@
       state.offline = !!res.offline;
       mergeServers(res.config.servers);
       const l = res.config.loader;
-      $('info-version').textContent = `Minecraft ${res.config.game_version || '1.20.1'}${l && l.enable && l.build ? ` · Forge ${String(l.build).replace(/^1\.20\.1-/, '')}` : ''}`;
+      const mcVer = res.config.game_version || '1.20.1';
+      let loaderTxt = ' · Vanilla';
+      if (l && l.enable && l.type && String(l.type).toLowerCase() !== 'vanilla') {
+        const lt = String(l.type).toLowerCase();
+        const label = lt === 'neoforge' ? 'NeoForge' : (lt === 'fabric' ? 'Fabric' : 'Forge');
+        const cleanBuild = l.build ? String(l.build).replace(new RegExp(`^(${mcVer}-|neoforge-|fabric-loader-)`, 'i'), '') : '';
+        loaderTxt = ` · ${label}${cleanBuild ? ` ${cleanBuild}` : ''}`;
+      }
+      $('info-version').textContent = `Minecraft ${mcVer}${loaderTxt}`;
       $('splash').textContent = res.config.splash
         ? `« ${stripTags(res.config.splash)} »${res.config.splash_author ? ` — ${stripTags(res.config.splash_author)}` : ''}`
         : '';
@@ -352,11 +360,38 @@
     updatePlayButton();
   }
 
+  function formatLoaderShort(mcVersion, loader) {
+    const mc = mcVersion || '';
+    if (!loader || loader.enable === false || String(loader.type || '').toLowerCase() === 'vanilla') {
+      return mc ? `Vanilla ${mc}` : 'Vanilla';
+    }
+    const lt = String(loader.type || 'forge').toLowerCase();
+    const name = lt === 'neoforge' ? 'NeoForge' : (lt === 'fabric' ? 'Fabric' : 'Forge');
+    return mc ? `${name} ${mc}` : name;
+  }
+
   function mergeServers(panelServers) {
     if (!Array.isArray(panelServers) || panelServers.length === 0) return;
-    const merged = DEFAULT_SERVERS.map((d) => Object.assign({}, d, panelServers.find((p) => p.id === d.id) || {}));
-    for (const p of panelServers) if (p && p.id && !merged.some((m) => m.id === p.id)) merged.push(p);
+    const defaultsById = new Map(DEFAULT_SERVERS.map((d) => [d.id, d]));
+    const merged = [];
+    for (const p of panelServers) {
+      if (!p || !p.id) continue;
+      const base = defaultsById.get(p.id) || {};
+      const item = Object.assign({}, base, p);
+      if (p.minecraft_version || p.loader) {
+        const prefix = base.description ? base.description.split(' · ')[0] : '';
+        const tech = formatLoaderShort(p.minecraft_version, p.loader);
+        if (!p.description) item.description = prefix ? `${prefix} · ${tech}` : tech;
+      }
+      merged.push(item);
+    }
+    if (merged.length === 0) return;
     state.servers = merged;
+    if (!state.servers.some((s) => s.id === settings.instance)) {
+      const def = state.servers.find((s) => s.is_default) || state.servers[0];
+      settings.instance = def.id;
+      saveSettings();
+    }
   }
 
   function renderAlert() {
@@ -812,7 +847,18 @@
   // ===========================================================================
   // Lancement
   // ===========================================================================
-  const PHASES = { minecraft: 'Installation de Minecraft', assets: 'Ressources du jeu', java: 'Java 17', forge: 'Installation de Forge', 'forge-patch': 'Patch de Forge', modpack: 'Synchronisation du modpack', launch: 'Lancement de Minecraft' };
+  const PHASES = {
+    minecraft: 'Installation de Minecraft',
+    assets: 'Ressources du jeu',
+    java: 'Java',
+    forge: 'Installation de Forge',
+    'forge-patch': 'Patch de Forge',
+    neoforge: 'Installation de NeoForge',
+    'neoforge-patch': 'Patch de NeoForge',
+    fabric: 'Installation de Fabric',
+    modpack: 'Synchronisation du modpack',
+    launch: 'Lancement de Minecraft',
+  };
 
   function showDock(show) { $('dock').classList.toggle('hidden', !show); }
   function onInstallProgress(p) {
@@ -821,9 +867,10 @@
     const pct = p.total > 0 ? Math.round((p.completed / p.total) * 100) : null;
     fill.classList.toggle('indeterminate', pct === null);
     if (pct !== null) fill.style.width = `${pct}%`;
-    $('dock-phase').textContent = p.phase === 'forge-patch' ? p.label : (PHASES[p.phase] || p.label);
+    const isPatch = p.phase === 'forge-patch' || p.phase === 'neoforge-patch';
+    $('dock-phase').textContent = (isPatch || p.phase === 'java') && p.label ? p.label : (PHASES[p.phase] || p.label);
     $('dock-pct').textContent = pct !== null ? `${pct} %` : '';
-    const file = p.current_file && p.phase !== 'forge-patch' ? p.current_file.split('/').pop() : '';
+    const file = p.current_file && !isPatch ? p.current_file.split('/').pop() : '';
     const rate = progressRate(p);
     $('progress-text').textContent = p.total > 0
       ? `${p.completed} / ${p.total}${rate ? ` · ${rate}` : ''}${file ? ` · ${file}` : ''}`
@@ -916,12 +963,17 @@
       let width = null, height = null;
       if (settings.resolution && settings.resolution !== 'auto') [width, height] = settings.resolution.split('x').map((n) => Number.parseInt(n, 10));
       const ignored = Array.isArray(cfg.ignored) ? cfg.ignored : Object.values(cfg.ignored || {});
+      const loaderEnable = cfg.loader
+        ? cfg.loader.enable !== false && String(cfg.loader.type || '').toLowerCase() !== 'vanilla'
+        : true;
+      const loaderType = loaderEnable ? ((cfg.loader && cfg.loader.type) || 'forge') : 'vanilla';
+      const loaderBuild = loaderEnable ? ((cfg.loader && cfg.loader.build) || '') : '';
       const result = new Promise((resolve, reject) => { pendingLaunch = { resolve, reject }; });
       await invoke('launch_instance', {
         req: {
           data_directory: cfg.dataDirectory || 'Nexus', instance: settings.instance, channel: settings.channel,
-          mc_version: cfg.game_version || '1.20.1', loader_build: (cfg.loader && cfg.loader.build) || '1.20.1-47.4.28',
-          loader_type: (cfg.loader && cfg.loader.type) || 'forge', loader_enable: cfg.loader ? cfg.loader.enable !== false : true,
+          mc_version: cfg.game_version || '1.20.1', loader_build: loaderBuild,
+          loader_type: loaderType, loader_enable: loaderEnable,
           custom_java_path: settings.javaPath || null,
           username: state.account.username, uuid: state.account.uuid, access_token: state.account.access_token,
           ram_min_gb: ram.min, ram_max_gb: ram.max, extra_jvm_args: launchJvmArgs(), ignored: ignored.map(String),
