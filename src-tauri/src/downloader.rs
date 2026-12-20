@@ -101,7 +101,11 @@ pub fn resolve_safe_path(base_dir: &Path, relative: &str) -> LauncherResult<Path
 
 pub fn is_safe_http_url(raw: &str) -> bool {
     Url::parse(raw)
-        .map(|u| matches!(u.scheme(), "http" | "https"))
+        .map(|u| {
+            u.scheme() == "https"
+                || (u.scheme() == "http"
+                    && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+        })
         .unwrap_or(false)
 }
 
