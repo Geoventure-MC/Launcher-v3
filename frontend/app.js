@@ -93,7 +93,15 @@
 
   function openUrl(url) {
     if (!url) return;
-    invoke('open_url', { url }).catch((e) => toast(`Lien impossible à ouvrir : ${errMsg(e)}`));
+    invoke('open_url', { url }).catch((e) => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url)
+          .then(() => toast(`Navigateur par défaut indisponible : lien copié dans le presse-papiers.`))
+          .catch(() => toast(`Lien impossible à ouvrir : ${errMsg(e)} (${url})`));
+      } else {
+        toast(`Lien impossible à ouvrir : ${errMsg(e)} (${url})`);
+      }
+    });
   }
 
   // ===========================================================================

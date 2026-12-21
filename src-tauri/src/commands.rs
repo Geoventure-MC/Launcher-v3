@@ -1143,16 +1143,25 @@ pub async fn panel_get(
         .await
 }
 
-/// Ouvre un lien http(s) dans le navigateur du joueur.
+/// Ouvre un lien http(s) dans le navigateur du joueur (avec repli sous Windows si l'association HTTPS est cassée).
 #[tauri::command]
 pub fn open_url(app: AppHandle, url: String) -> LauncherResult<()> {
     use tauri_plugin_opener::OpenerExt;
     if !crate::downloader::is_safe_http_url(&url) {
         return Err(LauncherError::InvalidUrl(url));
     }
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| LauncherError::Internal(e.to_string()))
+    match app.opener().open_url(&url, None::<&str>) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            #[cfg(target_os = "windows")]
+            for browser in ["msedge", "chrome", "firefox", "brave"] {
+                if app.opener().open_url(&url, Some(browser)).is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(LauncherError::Internal(first_err.to_string()))
+        }
+    }
 }
 
 /// Ouvre le dossier de jeu de l'instance dans l'explorateur de fichiers.
