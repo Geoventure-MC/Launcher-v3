@@ -17,6 +17,23 @@ struct VersionJson {
     libraries: Vec<LibraryEntry>,
     #[serde(default)]
     arguments: Option<ArgumentsSection>,
+    #[serde(rename = "javaVersion", default)]
+    java_version: Option<JavaVersion>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JavaVersion {
+    #[serde(rename = "majorVersion")]
+    major_version: u32,
+}
+
+/// Arguments exigés par les versions de Minecraft sur Java 25 et plus (26.x). Sans `StackShadowPages`, le client 26.3
+/// plante au démarrage de façon intermittente (0xC0000005). Rien n'est ajouté pour Java 17 et 21.
+fn modern_java_args(major: Option<u32>) -> &'static [&'static str] {
+    match major {
+        Some(v) if v >= 25 => &["-XX:StackShadowPages=32", "--enable-native-access=ALL-UNNAMED"],
+        _ => &[],
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -445,6 +462,11 @@ pub fn resolve_installed_loader_plan(
     jvm_args.push("-Dfml.ignoreInvalidMinecraftCertificates=true".to_string());
     jvm_args.push("-Dminecraft.launcher.brand=Nexus".to_string());
     jvm_args.push("-Dminecraft.launcher.version=2.0".to_string());
+    let java_major = vanilla_json
+        .as_ref()
+        .and_then(|v| v.java_version.as_ref())
+        .map(|j| j.major_version);
+    jvm_args.extend(modern_java_args(java_major).iter().map(|a| a.to_string()));
     if cfg!(target_os = "macos") {
         jvm_args.push("-XstartOnFirstThread".to_string());
     } else if cfg!(target_os = "windows") {
@@ -563,6 +585,23 @@ pub fn resolve_installed_loader_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modern_java_args_only_from_java_25() {
+        assert!(super::modern_java_args(None).is_empty());
+        assert!(super::modern_java_args(Some(17)).is_empty());
+        assert!(super::modern_java_args(Some(21)).is_empty());
+        assert!(super::modern_java_args(Some(25)).contains(&"-XX:StackShadowPages=32"));
+    }
+
+    #[test]
+    fn java_version_is_read_from_mojang_json() {
+        let v: super::VersionJson =
+            serde_json::from_str(r#"{"id":"26.3","javaVersion":{"component":"x","majorVersion":25}}"#).unwrap();
+        assert_eq!(v.java_version.unwrap().major_version, 25);
+        let old: super::VersionJson = serde_json::from_str(r#"{"id":"1.20.1"}"#).unwrap();
+        assert!(old.java_version.is_none());
+    }
 
     #[test]
     fn normalize_forge_version_handles_both_panel_formats() {
