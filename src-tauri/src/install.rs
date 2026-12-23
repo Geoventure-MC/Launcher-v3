@@ -405,16 +405,13 @@ impl Installer {
         let platform = mojang_java_platform().ok_or_else(|| {
             LauncherError::JavaNotFound("Plateforme non prise en charge par le Java de Mojang".into())
         })?;
-        let major = version_json
-            .pointer("/javaVersion/majorVersion")
-            .and_then(Value::as_u64)
-            .unwrap_or(17);
+        let major = required_java_major(version_json);
         self.step("java", &format!("Préparation de Java {major}"));
 
         match self.download_java(&component, platform).await {
             Ok(path) => Ok(path),
             Err(err) => {
-                if let Some(existing) = find_existing_runtime(&self.game_dir, platform) {
+                if let Some(existing) = find_existing_runtime(&self.game_dir, major) {
                     self.log(
                         LogLevel::Warn,
                         format!("Java de Mojang injoignable ({err}) : runtime local réutilisé."),
@@ -1252,7 +1249,17 @@ pub fn java_exe_suffix() -> &'static str {
 }
 
 /// Runtime Java déjà installé par l'un des launchers (`runtime/jre-*-<plateforme>`).
-pub fn find_existing_runtime(game_dir: &Path, platform: &str) -> Option<PathBuf> {
+/// Version majeure de Java exigée par cette version de Minecraft (17 si le json de Mojang ne le dit pas).
+pub fn required_java_major(version_json: &Value) -> u64 {
+    version_json
+        .pointer("/javaVersion/majorVersion")
+        .and_then(Value::as_u64)
+        .unwrap_or(17)
+}
+
+/// Runtime déjà installé de la version majeure demandée, et d'aucune autre : Minecraft 26.x ne démarre pas
+/// avec Java 17, ni Forge 1.20.1 avec Java 25.
+pub fn find_existing_runtime(game_dir: &Path, major: u64) -> Option<PathBuf> {
     let rd = std::fs::read_dir(game_dir.join("runtime")).ok()?;
     let mut found: Vec<PathBuf> = rd
         .flatten()
@@ -1260,8 +1267,11 @@ pub fn find_existing_runtime(game_dir: &Path, platform: &str) -> Option<PathBuf>
         .filter(|p| {
             p.file_name()
                 .map(|n| {
-                    let n = n.to_string_lossy();
-                    n.starts_with("jre-17") || (n.starts_with("jre-") && n.ends_with(platform))
+                    n.to_string_lossy()
+                        .strip_prefix("jre-")
+                        .map(|v| v.chars().take_while(char::is_ascii_digit).collect::<String>())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        == Some(major)
                 })
                 .unwrap_or(false)
         })
@@ -1331,6 +1341,21 @@ fn jar_main_class(jar: &Path) -> LauncherResult<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn existing_runtime_matches_the_required_major() {
+        let dir = std::env::temp_dir().join(format!("nexus-jre-{}", std::process::id()));
+        for name in ["jre-17.0.15-windows-x64", "jre-25.0.1-windows-x64"] {
+            let exe = dir.join("runtime").join(name).join(java_exe_suffix());
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, b"").unwrap();
+        }
+        let found = |major| find_existing_runtime(&dir, major).map(|p| p.to_string_lossy().into_owned());
+        assert!(found(17).unwrap().contains("jre-17.0.15"));
+        assert!(found(25).unwrap().contains("jre-25.0.1"));
+        assert_eq!(found(21), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn maven_path_handles_classifier_and_extension() {
@@ -1424,6 +1449,6 @@ mod tests {
             .join(java_exe_suffix());
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"").unwrap();
-        assert_eq!(find_existing_runtime(tmp.path(), platform), Some(exe));
+        assert_eq!(find_existing_runtime(tmp.path(), 17), Some(exe));
     }
 }

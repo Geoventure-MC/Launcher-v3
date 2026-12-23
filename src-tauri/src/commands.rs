@@ -792,7 +792,8 @@ async fn run_launch(
     // 1. Minecraft vanilla (donne aussi la version de Java attendue)
     let vanilla = Box::pin(installer.install_vanilla(&req.mc_version)).await?;
 
-    // 2. Java : chemin choisi par le joueur s'il est valide, sinon le Java 17 de Mojang
+    // 2. Java : chemin choisi par le joueur s'il est valide et assez récent pour cette version, sinon celui de Mojang
+    let java_major = crate::install::required_java_major(&vanilla);
     let java_path = match req
         .custom_java_path
         .as_deref()
@@ -800,6 +801,16 @@ async fn run_launch(
         .filter(|s| !s.is_empty())
         .and_then(|p| probe_java_version(std::path::Path::new(p)))
     {
+        Some(custom) if custom.major.is_some_and(|m| u64::from(m) < java_major) => {
+            emit_log(
+                app,
+                &state.logs,
+                LogLevel::Warn,
+                "java",
+                format!("Java personnalisé ignoré ({}) : cette version demande Java {java_major}.", custom.label),
+            );
+            Box::pin(installer.install_java(&vanilla)).await?
+        }
         Some(custom) => {
             emit_log(app, &state.logs, LogLevel::Info, "java", format!("Java personnalisé : {}", custom.label));
             PathBuf::from(custom.path)
