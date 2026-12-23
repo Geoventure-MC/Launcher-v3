@@ -1128,6 +1128,51 @@ pub fn apply_forge_window_settings(game_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Pose dans `config/fml` le thème Geoventure de la première fenêtre de NeoForge, lu dans le jar
+/// geoMods. NeoForge ouvre cette fenêtre avant tout mod : sans ces fichiers, le tout premier
+/// lancement montre l'écran rouge par défaut. Un thème écrit par le joueur n'est pas remplacé.
+/// Renvoie le nombre de fichiers écrits (0 si le jar n'a pas de thème).
+pub fn install_early_theme(game_dir: &Path) -> usize {
+    const PREFIX: &str = "assets/geomods/early/";
+    const FONT: &str = "assets/geomods/font/inter_medium.ttf";
+    let Ok(entries) = std::fs::read_dir(game_dir.join("mods")) else { return 0 };
+    let Some(jar) = entries.flatten().map(|e| e.path()).find(|p| {
+        let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        n.starts_with("geomods") && n.ends_with(".jar")
+    }) else {
+        return 0;
+    };
+    let Ok(mut zip) = open_zip(&jar) else { return 0 };
+    let mut files: Vec<(String, String)> = zip
+        .file_names()
+        .filter_map(|n| n.strip_prefix(PREFIX).map(|f| (n.to_string(), f.to_string())))
+        .filter(|(_, f)| !f.is_empty() && !f.contains(['/', '\\', ':']))
+        .collect();
+    if files.is_empty() {
+        return 0;
+    }
+    files.push((FONT.to_string(), "geoventure_inter.ttf".to_string()));
+    let dir = game_dir.join("config").join("fml");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return 0;
+    }
+    let mut written = 0;
+    for (entry, name) in files {
+        let Ok(data) = read_zip_entry(&mut zip, &entry) else { continue };
+        let target = dir.join(&name);
+        if let Ok(old) = std::fs::read(&target) {
+            let player_theme = !name.contains("geoventure") && !String::from_utf8_lossy(&old).contains("geoventure");
+            if old == data || player_theme {
+                continue;
+            }
+        }
+        if std::fs::write(&target, &data).is_ok() {
+            written += 1;
+        }
+    }
+    written
+}
+
 trait CloneMsg {
     fn clone_msg(&self) -> LauncherError;
 }
@@ -1342,6 +1387,31 @@ mod tests {
         assert!(!t.contains("false"));
         let empty = tempfile::tempdir().unwrap();
         assert!(apply_forge_window_settings(empty.path()));
+    }
+
+    #[test]
+    fn early_theme_is_extracted_and_keeps_player_theme() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(install_early_theme(tmp.path()), 0);
+        std::fs::create_dir_all(tmp.path().join("mods")).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(tmp.path().join("mods/geomods-4.0.0.jar")).unwrap());
+        for (n, c) in [
+            ("assets/geomods/early/theme-geoventure.json", "{}"),
+            ("assets/geomods/early/theme-default.json", "{\"extends\":\"geoventure\"}"),
+            ("assets/geomods/font/inter_medium.ttf", "police"),
+        ] {
+            zip.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(c.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let fml = tmp.path().join("config/fml");
+        std::fs::create_dir_all(&fml).unwrap();
+        std::fs::write(fml.join("theme-default.json"), "thème du joueur").unwrap();
+        assert_eq!(install_early_theme(tmp.path()), 2);
+        assert_eq!(std::fs::read_to_string(fml.join("theme-default.json")).unwrap(), "thème du joueur");
+        assert_eq!(std::fs::read_to_string(fml.join("geoventure_inter.ttf")).unwrap(), "police");
+        assert_eq!(install_early_theme(tmp.path()), 0);
     }
 
     #[test]

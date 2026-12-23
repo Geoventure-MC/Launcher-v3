@@ -7,7 +7,7 @@ use crate::downloader::{
 };
 use crate::downloader::{cleanup_stale_mods, sync_files, SyncOptions};
 use crate::error::{LauncherError, LauncherResult};
-use crate::install::{apply_forge_window_settings, InstallProgress, Installer};
+use crate::install::{apply_forge_window_settings, install_early_theme, InstallProgress, Installer};
 use crate::java::probe_java_version;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -921,6 +921,13 @@ async fn run_launch(
             "launch",
             format!("fml.toml : earlyWindowControl=true {}", if ok { "appliqué" } else { "NON appliqué" }),
         );
+    }
+
+    if loader_kind == "neoforge" {
+        let n = install_early_theme(&game_dir);
+        if n > 0 {
+            emit_log(app, &state.logs, LogLevel::Info, "launch", format!("Écran de démarrage Geoventure posé ({n} fichiers)."));
+        }
     }
 
     if req.light_game_options {
