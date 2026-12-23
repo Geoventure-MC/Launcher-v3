@@ -314,3 +314,37 @@ test('comptes : au démarrage sans compte actif mais des comptes gardés, ils so
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+// Panel qui réserve le canal Test, et joueur dont le grade peut changer pendant le test (window.__ROLE__).
+const CANAL_TEST = `
+  fetch_panel_config: (a) => ({ offline: false, config: { game_version: a.channel === 'test' ? '26.3' : '1.20.1', loader: { enable: false }, maintenance: false,
+    servers: [{ id: 'geoventure', name: 'Geoventure', channel: 'both', test_roles: ['Admin', 'Chasseur de bugs'] }] } }),
+  azuriom_restore_session: () => ({ verified_online: true, account: { id: 1, username: 'Testeur', uuid: 'u', access_token: 'j', email_verified: true, money: 0, banned: false,
+    role: { name: window.__ROLE__ || window.__MOCK__.role }, site_url: 'https://geoventure.fr/', skin_url: null } }),
+`;
+const canalActif = (page) => page.getAttribute('#channel-switch .channel-pill.active', 'data-channel');
+
+test('canal Test : un grade autorisé le garde au redémarrage du launcher', async () => {
+  const { page, context, errors } = await open({ mockSrc: `${CANAL_TEST} role: 'Chasseur de bugs'`, settings: { instance: 'geoventure', channel: 'test' } });
+  assert.equal(await canalActif(page), 'test');
+  assert.match(await page.textContent('#info-version'), /26\.3/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('canal Test : un grade non autorisé revient sur Stable, avec la configuration Stable', async () => {
+  const { page, context } = await open({ mockSrc: `${CANAL_TEST} role: 'Membre'`, settings: { instance: 'geoventure', channel: 'test' } });
+  await page.waitForFunction(() => /1\.20\.1/.test(document.getElementById('info-version').textContent));
+  assert.equal(await canalActif(page), 'stable');
+  assert.equal(await page.isDisabled('.channel-pill[data-channel="test"]'), true);
+  await context.close();
+});
+
+test('canal Test : grade donné pendant que le launcher est ouvert, pris en compte au retour sur la fenêtre', async () => {
+  const { page, context } = await open({ mockSrc: `${CANAL_TEST} role: 'Membre'`, settings: { instance: 'geoventure' } });
+  assert.equal(await page.isDisabled('.channel-pill[data-channel="test"]'), true);
+  await page.evaluate(() => { window.__ROLE__ = 'Chasseur de bugs'; window.dispatchEvent(new Event('focus')); });
+  await page.waitForSelector('.channel-pill[data-channel="test"]:not([disabled])', { timeout: 3000 });
+  assert.equal(await page.textContent('#az-role'), 'Chasseur de bugs');
+  await context.close();
+});

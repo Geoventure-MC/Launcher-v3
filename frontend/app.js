@@ -297,7 +297,8 @@
 
   function renderChannel() {
     const testAccess = channelAccess('test');
-    if (settings.channel === 'test' && !testAccess.ok) { settings.channel = 'stable'; saveSettings(); }
+    // Sans compte connu (démarrage, connexion en cours), le grade n'est pas encore lu : ne rien décider.
+    if (settings.channel === 'test' && !testAccess.ok && state.account) { settings.channel = 'stable'; saveSettings(); }
     document.querySelectorAll('#channel-switch .channel-pill').forEach((b) => {
       const active = b.dataset.channel === settings.channel;
       b.classList.toggle('active', active);
@@ -696,10 +697,30 @@
       $('az-2fa-wrap').classList.add('hidden');
       setTimeout(() => $('az-email').focus(), 50);
     }
+    const channel = settings.channel;
     renderChannel();
     renderBackground();
     updatePlayButton();
+    // Canal Test refusé à ce compte : la configuration affichée est encore celle de Test.
+    if (settings.channel !== channel) loadConfig();
   }
+
+  // Un grade donné sur le site pendant que le launcher est ouvert : relu au retour sur la fenêtre.
+  const ROLE_REFRESH_MS = 60000;
+  let lastRoleRefresh = -ROLE_REFRESH_MS;
+  async function refreshRole() {
+    if (!state.account || state.addingAccount || state.launching || state.gameRunning) return;
+    if (performance.now() - lastRoleRefresh < ROLE_REFRESH_MS) return;
+    lastRoleRefresh = performance.now();
+    const token = state.account.access_token;
+    const res = await invoke('azuriom_restore_session', { fallbackSiteUrl: siteUrl() }).catch(() => null);
+    const fresh = res && res.verified_online && res.account;
+    // Compte changé ou déconnecté pendant la lecture : réponse ignorée.
+    if (!fresh || !state.account || state.account.access_token !== token) return;
+    const name = (a) => (a.role && a.role.name) || '';
+    if (name(fresh) !== name(state.account)) renderAccount(fresh);
+  }
+  window.addEventListener('focus', () => { refreshRole(); });
 
   $('az-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
