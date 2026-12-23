@@ -1,0 +1,58 @@
+# Essai du canal Test sous Linux (branche d'essai seulement, ne publie rien).
+name: Essai Linux du canal Test
+on:
+  push:
+    branches: [essai-linux-canal-test]
+permissions:
+  contents: read
+jobs:
+  interface:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - name: Tests de l'interface avec WebKit, le moteur du launcher Linux
+        run: |
+          sed -i 's/chromium/webkit/g' tests/ui/ui.test.mjs
+          node --test tests/ui/ui.test.mjs
+  jeu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev xvfb libgl1-mesa-dri libglfw3 imagemagick x11-apps
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --example install_canal_test
+      - name: Installer et lancer le canal Test
+        run: |
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb :99 -screen 0 1280x720x24 & sleep 2
+          (timeout 900 src-tauri/target/debug/examples/install_canal_test /tmp/geo-test --launch > essai.log 2>&1; echo "FIN=$?" >> essai.log) &
+          for i in $(seq 1 90); do
+            sleep 10
+            grep -q '^FIN=' essai.log && break
+            if grep -rqs "Sound engine started\|Created: .*textures/atlas/gui" /tmp/geo-test/logs/latest.log; then sleep 45; break; fi
+          done
+          import -window root ecran.png || true
+          tail -60 essai.log
+          echo ==== ; tail -60 /tmp/geo-test/logs/latest.log || true
+          ls /tmp/geo-test/crash-reports 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: essai-linux
+          retention-days: 3
+          path: |
+            essai.log
+            ecran.png
+            /tmp/geo-test/logs/latest.log
+            /tmp/geo-test/crash-reports
