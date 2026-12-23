@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 740" width="1200" height="740" fill="none">
+  <!-- Méridiens et parallèles cartographiques -->
+  <g stroke="#d6b26e" stroke-opacity="0.09" stroke-width="1">
+    <path d="M0 140H1200M0 290H1200M0 440H1200M0 590H1200"/>
+    <path d="M190 0V740M390 0V740M590 0V740M790 0V740M990 0V740"/>
+  </g>
+
+  <!-- Graduations fines sur les bordures supérieure et gauche -->
+  <g stroke="#d6b26e" stroke-opacity="0.18" stroke-width="1">
+    <path d="M120 0v8M160 0v5M200 0v8M240 0v5M280 0v8M320 0v5M360 0v8M400 0v5M440 0v8M480 0v5M520 0v8M560 0v5M600 0v10M640 0v5M680 0v8M720 0v5M760 0v8M800 0v5M840 0v8M880 0v5M920 0v8M960 0v5M1000 0v8M1040 0v5M1080 0v8M1120 0v5"/>
+  </g>
+
+  <!-- Arcs de latitude / navigation -->
+  <g stroke="#d6b26e" stroke-opacity="0.14" stroke-width="1.2">
+    <circle cx="1075" cy="605" r="245"/>
+    <circle cx="1075" cy="605" r="395" stroke-dasharray="5 9"/>
+    <circle cx="1075" cy="605" r="565" stroke-opacity="0.07"/>
+  </g>
+
+  <!-- Routes d'expédition -->
+  <g stroke="#d6b26e" stroke-opacity="0.24" stroke-width="1.5" stroke-dasharray="7 8" stroke-linecap="round">
+    <path d="M85 615 C 285 480, 480 350, 760 268 S 1060 176, 1190 76"/>
+    <path d="M240 88 C 460 180, 650 322, 880 450 S 1090 540, 1200 520"/>
+  </g>
+
+  <!-- Jalons d'expédition -->
+  <g fill="#0c1320" stroke="#d6b26e" stroke-opacity="0.45" stroke-width="1.6">
+    <circle cx="430" cy="396" r="5"/>
+    <circle cx="760" cy="268" r="6.5"/>
+    <circle cx="880" cy="450" r="5"/>
+  </g>
+  <circle cx="760" cy="268" r="2.5" fill="#00bd7a" fill-opacity="0.72"/>
+
+  <!-- Rose des vents fine (coin bas droit) -->
+  <g transform="translate(1075 605)" stroke="#d6b26e" stroke-opacity="0.24" stroke-width="1.3">
+    <circle r="118"/>
+    <circle r="106" stroke-dasharray="2 7"/>
+    <circle r="62"/>
+    <path d="M0-132 L14-18 L132 0 L18 14 L0 132 L-14 18 L-132 0 L-18-14 Z" fill="#d6b26e" fill-opacity="0.06"/>
+    <path d="M-82-82 L82 82 M82-82 L-82 82" stroke-dasharray="4 6"/>
+  </g>
+</svg>
