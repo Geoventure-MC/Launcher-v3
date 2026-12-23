@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 740" width="1200" height="740" fill="none">
+  <!-- Grille cartographique subtile -->
+  <g stroke="#d9a441" stroke-opacity="0.06" stroke-width="1">
+    <path d="M0 120H1200M0 240H1200M0 360H1200M0 480H1200M0 600H1200"/>
+    <path d="M180 0V740M360 0V740M540 0V740M720 0V740M900 0V740M1080 0V740"/>
+  </g>
+
+  <!-- Routes de dirigeables en pointillés -->
+  <g stroke="#d9a441" stroke-opacity="0.14" stroke-width="2" stroke-dasharray="7 7" stroke-linecap="round">
+    <path d="M100 620 C 310 510, 470 360, 740 280 S 1060 200, 1180 90"/>
+    <path d="M220 120 C 440 180, 620 340, 860 470 S 1080 570, 1190 540"/>
+  </g>
+
+  <!-- Points d'escale -->
+  <g fill="#14181f" stroke="#d9a441" stroke-opacity="0.22" stroke-width="2.5">
+    <circle cx="420" cy="402" r="6"/>
+    <circle cx="740" cy="280" r="8"/>
+    <circle cx="860" cy="470" r="6"/>
+  </g>
+  <circle cx="740" cy="280" r="3" fill="#00bd7a" fill-opacity="0.35"/>
+
+  <!-- Rose des vents géante (coin bas droit) -->
+  <g transform="translate(1065 625)" stroke="#d9a441" stroke-opacity="0.14" stroke-width="2">
+    <circle r="130" stroke-width="2"/>
+    <circle r="118" stroke-dasharray="3 8"/>
+    <circle r="76"/>
+    <path d="M0-142 L18-24 L142 0 L24 18 L0 142 L-18 24 L-142 0 L-24-18 Z" fill="#d9a441" fill-opacity="0.05"/>
+    <path d="M-92-92 L92 92 M92-92 L-92 92" stroke-dasharray="5 5"/>
+  </g>
+
+  <!-- Silhouette d'engrenage d'angle (haut gauche, calme) -->
+  <g transform="translate(150 90)" stroke="#b8693d" stroke-opacity="0.11" stroke-width="2.5">
+    <circle r="54"/>
+    <circle r="38" stroke-dasharray="6 6"/>
+    <circle r="18"/>
+  </g>
+</svg>
