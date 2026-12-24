@@ -98,6 +98,9 @@ pub struct LaunchInstanceRequest {
     /// Profil Économe avec accord du joueur : baisser aussi les réglages du jeu (`options.txt`).
     #[serde(default)]
     pub light_game_options: bool,
+    /// Langue du launcher (`fr` ou `en`), reprise par le jeu au premier lancement.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn default_loader_type() -> String {
@@ -939,6 +942,13 @@ async fn run_launch(
         if n > 0 {
             emit_log(app, &state.logs, LogLevel::Info, "launch", format!("Écran de démarrage Geoventure posé ({n} fichiers)."));
         }
+    }
+
+    let screen = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).map(|m| (m.size().width, m.size().height));
+    match crate::gameopts::first_launch(&game_dir, screen, req.language.as_deref().unwrap_or("fr")) {
+        Ok(Some(scale)) => emit_log(app, &state.logs, LogLevel::Info, "launch", format!("Premier lancement : taille d'interface {scale}.")),
+        Ok(None) => {}
+        Err(e) => emit_log(app, &state.logs, LogLevel::Warn, "launch", format!("options.txt non créé : {e}")),
     }
 
     if req.light_game_options {

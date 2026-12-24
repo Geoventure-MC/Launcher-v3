@@ -341,6 +341,9 @@ button:disabled { cursor: not-allowed; opacity: .52; }
   display: grid; place-items: center; position: relative;
   transition: background .16s, color .16s, border-color .16s;
 }
+.ico { width: 1.25em; height: 1.25em; flex-shrink: 0; vertical-align: -.28em; margin-right: .4em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.shortcut-icon .ico, .pc-icon .ico, .ach .icon .ico, .icon-btn .ico, #btn-log-folder .ico { margin-right: 0; }
+.shortcut-icon, .pc-icon, .ach .icon { color: var(--gold-hi); }
 .nav-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .nav-btn:hover { color: var(--paper); background: rgba(214, 178, 110, .1); border-color: rgba(214, 178, 110, .2); }
 .nav-btn.active { color: var(--accent); background: var(--accent-soft); border-color: rgba(var(--accent-rgb), .34); }

@@ -123,7 +123,7 @@ test('anglais : interface traduite', async () => {
   assert.equal(await page.textContent('#play-label'), 'Play');
   assert.equal((await page.textContent('#btn-join')).trim(), 'Join the server');
   await page.click('.nav-btn[data-tab="game"]');
-  assert.equal((await page.textContent('.tab[data-tab="perf"]')).trim(), '⚡ Performance');
+  assert.equal((await page.textContent('.tab[data-tab="perf"]')).trim(), 'Performance');
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -346,5 +346,25 @@ test('canal Test : grade donné pendant que le launcher est ouvert, pris en comp
   await page.evaluate(() => { window.__ROLE__ = 'Chasseur de bugs'; window.dispatchEvent(new Event('focus')); });
   await page.waitForSelector('.channel-pill[data-channel="test"]:not([disabled])', { timeout: 3000 });
   assert.equal(await page.textContent('#az-role'), 'Chasseur de bugs');
+  await context.close();
+});
+
+test('icônes : plus d’emoji dans le launcher, ceux du panel sont convertis', async () => {
+  const { page, context, errors } = await open({ mockSrc: `panel_get: (a) => ({
+    'utils/launcher-content': { shortcuts: [{ title: 'Boutique', icon: '🛒', url: 'https://exemple.fr/a' }, { title: 'Divers', icon: '🦄', url: 'https://exemple.fr/b' }] },
+    'utils/achievements': [{ id: 1, name: 'Premier pas', icon: 'bi-map', points: 5 }, { id: 2, name: 'Caché', icon: '🏅', secret: true, points: 5 }],
+    'utils/notifications': [{ id: 1, type: 'warning', message: 'Attention' }],
+  }[a.endpoint] ?? [])` });
+  await page.waitForSelector('.shortcut-icon', { state: 'attached' });
+  const left = await page.evaluate(() => (document.body.textContent.match(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF]/gu) || []));
+  assert.deepEqual(left, ['🦄'], 'un emoji inconnu du panel reste affiché');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.shortcut-icon svg.ico').length), 1);
+  await page.click('.nav-btn[data-page="profile"]');
+  await page.waitForFunction(() => document.querySelectorAll('.ach .icon svg.ico').length === 2);
+  assert.ok(await page.$('.notif.warning svg.ico'));
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-icon]').length), 0);
+  assert.ok(await page.evaluate(() => document.querySelectorAll('svg.ico').length) > 15);
+  assert.deepEqual(await page.evaluate(() => ['🏆', '⚖️', '🗺️', 'texte'].map(ICONS.nameFor)), ['trophy', 'scale', 'map', null]);
+  assert.deepEqual(errors, []);
   await context.close();
 });

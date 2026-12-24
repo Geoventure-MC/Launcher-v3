@@ -1,4 +1,4 @@
-//! Réglages légers du jeu pour le profil Économe (`options.txt`).
+//! Réglages du jeu (`options.txt`) : valeurs de départ au premier lancement, et réglages légers du profil Économe.
 //!
 //! Règle de l'ancien launcher : on ne touche jamais aux réglages du joueur sans son accord.
 //! Ici, seulement sur demande, on ne fait que BAISSER des valeurs, et on garde une copie
@@ -25,6 +25,26 @@ const LIGHT: &[(&str, Rule)] = &[
     ("entityShadows", Rule::Set("false")),
     ("renderClouds", Rule::Set("\"false\"")),
 ];
+
+/// Taille d'interface conseillée pour un écran (pixels réels). Le réglage « auto » du jeu prend la plus
+/// grande taille possible (4 en 1080p) : trop gros pour les écrans du modpack.
+pub fn gui_scale_for(width: u32, height: u32) -> u32 {
+    (height.min(width * 9 / 16) / 360).clamp(2, 8)
+}
+
+/// Premier lancement seulement (`options.txt` absent) : taille d'interface et langue de départ.
+/// Dès que le fichier existe, les choix du joueur ne sont plus jamais touchés.
+pub fn first_launch(game_dir: &Path, screen: Option<(u32, u32)>, language: &str) -> std::io::Result<Option<u32>> {
+    let path = game_dir.join("options.txt");
+    if path.exists() {
+        return Ok(None);
+    }
+    let scale = screen.map_or(3, |(w, h)| gui_scale_for(w, h));
+    let lang = if language == "en" { "en_us" } else { "fr_fr" };
+    std::fs::create_dir_all(game_dir)?;
+    std::fs::write(&path, format!("guiScale:{scale}\nlang:{lang}\n"))?;
+    Ok(Some(scale))
+}
 
 /// Applique les réglages légers à un texte `options.txt`. Renvoie le texte et les clés changées.
 pub fn lighten(text: &str) -> (String, Vec<String>) {
@@ -115,6 +135,25 @@ mod tests {
         assert!(changed.contains(&"renderDistance".to_string()));
         assert!(!changed.contains(&"simulationDistance".to_string()));
         assert!(s.contains("entityShadows:false"), "clé absente ajoutée");
+    }
+
+    #[test]
+    fn gui_scale_follows_the_screen() {
+        for (w, h, want) in [(1366, 768, 2), (1600, 900, 2), (1920, 1080, 3), (1920, 1200, 3), (2560, 1440, 4), (3440, 1440, 4), (3840, 2160, 6), (800, 600, 2)] {
+            assert_eq!(gui_scale_for(w, h), want, "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn first_launch_never_overwrites() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("jeu");
+        assert_eq!(first_launch(&dir, Some((1920, 1080)), "fr").unwrap(), Some(3));
+        let s = std::fs::read_to_string(dir.join("options.txt")).unwrap();
+        assert_eq!(s, "guiScale:3\nlang:fr_fr\n");
+        std::fs::write(dir.join("options.txt"), "guiScale:1\n").unwrap();
+        assert_eq!(first_launch(&dir, Some((1920, 1080)), "en").unwrap(), None);
+        assert_eq!(std::fs::read_to_string(dir.join("options.txt")).unwrap(), "guiScale:1\n");
     }
 
     #[test]

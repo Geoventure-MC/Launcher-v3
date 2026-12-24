@@ -56,6 +56,7 @@
       if (v == null || v === false) continue;
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
+      else if (k === 'icon') continue;
       else if (k === 'dataset') Object.assign(node.dataset, v);
       else if (k === 'style') Object.assign(node.style, v);
       else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
@@ -65,8 +66,18 @@
       if (c == null || c === false) continue;
       node.append(c instanceof Node ? c : document.createTextNode(String(c)));
     }
+    if (props && props.icon) node.prepend(ICONS.icon(props.icon));
     return node;
   }
+  /** Texte précédé d'une icône. */
+  const setIconText = (node, name, text) => node.replaceChildren(ICONS.icon(name), document.createTextNode(text));
+  /** Icône choisie dans le panel : nom Bootstrap (« bi-… »), emoji connu, autre symbole court, sinon l'icône par défaut. */
+  const badge = (cls, raw, fallback) => {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    const name = v.startsWith('bi-') ? (BI[v] || fallback) : ICONS.nameFor(v);
+    if (name) return el('span', { class: cls, icon: name });
+    return v && [...v].length <= 3 ? el('span', { class: cls, text: v }) : el('span', { class: cls, icon: fallback });
+  };
   const safeColor = (c) => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : null);
   const safeHttps = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' ? x.href : null; } catch (_) { return null; } };
   const cssUrl = (u) => `url("${String(u).replace(/["\\\n\r]/g, encodeURIComponent)}")`;
@@ -74,11 +85,11 @@
   const fmtNum = (n) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString(LOCALE) : String(n ?? ''));
 
   let toastTimer = null;
-  function toast(text) {
+  function toast(text, iconName) {
     const t = $('toast');
     t.classList.add('hidden');
     void t.offsetWidth;
-    t.textContent = text;
+    if (iconName) setIconText(t, iconName, text); else t.textContent = text;
     t.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.add('hidden'), 5000);
@@ -314,7 +325,7 @@
     if (state.launching || state.gameRunning || b.disabled || settings.channel === b.dataset.channel) return;
     settings.channel = b.dataset.channel;
     saveSettings();
-    toast(settings.channel === 'test' ? '🧪 Canal Test : modpack de test, installé à part.' : 'Canal Stable.');
+    if (settings.channel === 'test') toast('Canal Test : modpack de test, installé à part.', 'beaker'); else toast('Canal Stable.');
     loadConfig();
   }));
 
@@ -408,7 +419,7 @@
     const alert = $('alert-banner');
     if (cfg.alert_activate && cfg.alert_msg) { alert.textContent = stripTags(cfg.alert_msg); alert.classList.remove('hidden'); } else alert.classList.add('hidden');
     const m = $('maintenance-box');
-    if (cfg.maintenance) { m.textContent = `🛠️ ${stripTags(cfg.maintenance_message || 'Maintenance en cours.')}`; m.classList.remove('hidden'); } else m.classList.add('hidden');
+    if (cfg.maintenance) { setIconText(m, 'wrench-screwdriver', stripTags(cfg.maintenance_message || 'Maintenance en cours.')); m.classList.remove('hidden'); } else m.classList.add('hidden');
   }
 
   function playBlockReason() {
@@ -438,7 +449,7 @@
     btn.title = reason || (state.gameRunning ? 'Le jeu est ouvert' : 'Jouer');
     // Jeu ouvert : le bouton du serveur devient « Fermer le jeu ».
     $('btn-join').disabled = state.launching || (!state.gameRunning && !!reason);
-    $('btn-join').textContent = state.gameRunning ? '✕ Fermer le jeu' : (state.launching ? 'Lancement…' : 'Rejoindre le serveur');
+    $('btn-join').textContent = state.gameRunning ? 'Fermer le jeu' : (state.launching ? 'Lancement…' : 'Rejoindre le serveur');
     $('btn-join').classList.toggle('btn-danger', state.gameRunning);
     $('btn-kill').classList.toggle('hidden', !state.gameRunning);
     $('play-block-reason').textContent = reason;
@@ -480,7 +491,7 @@
       if (!n || dismissed.includes(n.id) || (n.expiresAt && Number(n.expiresAt) < now)) continue;
       const type = ['info', 'warning', 'maintenance', 'event'].includes(n.type) ? n.type : 'info';
       const item = el('div', { class: `notif ${type}` }, [
-        el('span', { text: { info: 'ℹ️', warning: '⚠️', maintenance: '🛠️', event: '🎉' }[type] }),
+        el('span', { icon: { info: 'information-circle', warning: 'exclamation-triangle', maintenance: 'wrench-screwdriver', event: 'gift' }[type] }),
         el('span', { class: 'msg', text: stripTags(n.message) }),
       ]);
       const url = n.url && /^https?:\/\//i.test(n.url) ? n.url : null;
@@ -523,7 +534,7 @@
       return;
     }
     box.replaceChildren(...items.map((e) => el('div', { class: 'event', dataset: { slug: String(e.slug || '') } }, [
-      el('strong', { text: `${e.phase === 'open' ? '🔥 ' : '⏳ '}${e.name || e.slug}` }),
+      el('strong', { icon: e.phase === 'open' ? 'fire' : 'clock', text: e.name || e.slug }),
       el('span', { class: 'count', text: e.phase === 'open' ? (e.endsAt ? `En cours · fin dans ${formatDuration(e.endsAt - now)}` : 'En cours') : `Ouvre dans ${formatDuration((e.opensAt || now) - now)}` }),
     ])));
   }
@@ -625,12 +636,12 @@
     shortcuts.replaceChildren();
     const sc = (data && Array.isArray(data.shortcuts) ? data.shortcuts : []).slice().sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const mapUrl = state.config && safeHttps(state.config.map_url);
-    if (mapUrl && !sc.some((s) => /carte|map/i.test(String(s.title)) || safeHttps(s.url) === mapUrl)) sc.push({ title: 'Carte', icon: '🗺️', url: mapUrl });
+    if (mapUrl && !sc.some((s) => /carte|map/i.test(String(s.title)) || safeHttps(s.url) === mapUrl)) sc.push({ title: 'Carte', icon: '\u{1F5FA}', url: mapUrl });
     for (const s of sc) {
       const url = safeHttps(s.url);
       if (!url) continue;
       shortcuts.append(el('button', { class: 'shortcut', title: s.description || s.title, onclick: () => openUrl(url) }, [
-        el('span', { class: 'shortcut-icon', text: s.icon && [...String(s.icon)].length <= 3 ? s.icon : '🔗' }),
+        badge('shortcut-icon', s.icon, 'link'),
         el('strong', { text: s.title }),
       ]));
     }
@@ -1008,6 +1019,7 @@
           ram_min_gb: ram.min, ram_max_gb: ram.max, extra_jvm_args: launchJvmArgs(), ignored: ignored.map(String),
           server_host: joinServer && host ? String(host) : null, server_port: joinServer && Number.isFinite(port) ? port : null,
           width, height, after_launch: settings.afterLaunch,
+          language: (window.I18N && window.I18N.lang) || 'fr',
           light_game_options: !!settings.lightGame && activeProfile() === 'eco',
         },
       });
@@ -1016,7 +1028,7 @@
       state.presenceStart = Date.now();
       updatePresence('game');
       track('game_launch', { prepare_s: Math.round((Date.now() - launchStartedAt) / 1000) });
-      $('dock-phase').textContent = '🎮 Ouverture du jeu… (le chargement des mods peut prendre une minute)';
+      setIconText($('dock-phase'), 'play-circle', 'Ouverture du jeu… (le chargement des mods peut prendre une minute)');
       $('dock-pct').textContent = '';
       $('progress-fill').classList.remove('indeterminate');
       $('progress-fill').style.width = '100%';
@@ -1121,20 +1133,52 @@
     for (const a of state.achievements) {
       if (achievementProgress(a).done && !stats.unlocked.includes(a.code)) {
         stats.unlocked.push(a.code);
-        if (notify) toast(`🏆 Succès débloqué : ${a.name} (+${a.points || 0} pts)`);
+        if (notify) toast(`Succès débloqué : ${a.name} (+${a.points || 0} pts)`, 'trophy');
       }
     }
     saveStats();
   }
   const BI = {
-    'bi-star-fill': '⭐', 'bi-star': '⭐', 'bi-arrow-repeat': '🔁', 'bi-hourglass-split': '⏳', 'bi-hourglass': '⏳', 'bi-trophy': '🏆',
-    'bi-trophy-fill': '🏆', 'bi-map': '🗺️', 'bi-controller': '🎮', 'bi-rocket': '🚀', 'bi-rocket-takeoff': '🚀', 'bi-fire': '🔥',
-    'bi-gem': '💎', 'bi-heart': '❤️', 'bi-clock': '🕒', 'bi-people': '👥', 'bi-people-fill': '👥', 'bi-flag': '🚩', 'bi-flag-fill': '🚩',
-    'bi-compass': '🧭', 'bi-calendar': '📅', 'bi-lightning': '⚡', 'bi-lightning-fill': '⚡', 'bi-shield': '🛡️', 'bi-shield-fill': '🛡️',
-    'bi-award': '🏅', 'bi-globe': '🌍', 'bi-globe2': '🌍', 'bi-moon': '🌙', 'bi-sun': '☀️', 'bi-box': '📦', 'bi-camera': '📷',
-    'bi-crosshair': '🎯', 'bi-bug': '🐛', 'bi-tree': '🌳', 'bi-gear': '⚙️', 'bi-hammer': '🔨', 'bi-bank': '🏛️', 'bi-cash': '💰',
+    'bi-star-fill': 'star',
+    'bi-star': 'star',
+    'bi-arrow-repeat': 'arrow-path',
+    'bi-hourglass-split': 'clock',
+    'bi-hourglass': 'clock',
+    'bi-trophy': 'trophy',
+    'bi-trophy-fill': 'trophy',
+    'bi-map': 'map',
+    'bi-controller': 'play-circle',
+    'bi-rocket': 'rocket-launch',
+    'bi-rocket-takeoff': 'rocket-launch',
+    'bi-fire': 'fire',
+    'bi-gem': 'cube-transparent',
+    'bi-heart': 'heart',
+    'bi-clock': 'clock',
+    'bi-people': 'user-group',
+    'bi-people-fill': 'user-group',
+    'bi-flag': 'flag',
+    'bi-flag-fill': 'flag',
+    'bi-compass': 'map-pin',
+    'bi-calendar': 'calendar-days',
+    'bi-lightning': 'bolt',
+    'bi-lightning-fill': 'bolt',
+    'bi-shield': 'shield-check',
+    'bi-shield-fill': 'shield-check',
+    'bi-award': 'check-badge',
+    'bi-globe': 'globe-europe-africa',
+    'bi-globe2': 'globe-europe-africa',
+    'bi-moon': 'moon',
+    'bi-sun': 'sun',
+    'bi-box': 'cube',
+    'bi-camera': 'camera',
+    'bi-crosshair': 'viewfinder-circle',
+    'bi-bug': 'bug-ant',
+    'bi-tree': 'globe-alt',
+    'bi-gear': 'cog-6-tooth',
+    'bi-hammer': 'wrench',
+    'bi-bank': 'building-library',
+    'bi-cash': 'banknotes',
   };
-  const iconFor = (a) => { const r = typeof a.icon === 'string' ? a.icon.trim() : ''; return r.startsWith('bi-') ? (BI[r] || '🏆') : (r && [...r].length <= 3 ? r : '🏆'); };
 
   async function loadAchievements() {
     try {
@@ -1159,7 +1203,7 @@
       const rarity = ['rare', 'epic', 'legendary'].includes(a.rarity) ? ` ${a.rarity}` : '';
       const bar = !unlocked && !hidden && !p.manual ? el('div', { class: 'bar' }, el('div', { class: 'bar-fill', style: { width: `${Math.round((p.value / (p.target || 1)) * 100)}%` } })) : null;
       box.append(el('div', { class: `ach${unlocked ? ' unlocked' : ''}${rarity}` }, [
-        el('div', { class: 'icon', text: hidden ? '❔' : iconFor(a) }),
+        hidden ? el('div', { class: 'icon', icon: 'question-mark-circle' }) : badge('icon', a.icon, 'trophy'),
         el('div', null, [
           el('strong', { text: hidden ? 'Succès secret' : a.name }),
           el('div', { class: 'desc', text: hidden ? 'À découvrir…' : (a.description || '') }),
@@ -1271,10 +1315,10 @@
     const ram = launchRam();
     const warn = $('perf-warning');
     if (sys.plan.insufficient) {
-      warn.textContent = '⚠️ Ce PC n’a pas assez de mémoire pour le modpack (3 Go utilisables minimum).';
+      setIconText(warn, 'exclamation-triangle', 'Ce PC n’a pas assez de mémoire pour le modpack (3 Go utilisables minimum).');
       warn.classList.remove('hidden');
     } else if (sys.free_ram_gb < ram.max) {
-      warn.textContent = `⚠️ Seulement ${sys.free_ram_gb} Go de mémoire libre pour ${ram.max} Go demandés : fermez des applications (navigateur, Discord…) avant de jouer pour éviter les ralentissements.`;
+      setIconText(warn, 'exclamation-triangle', `Seulement ${sys.free_ram_gb} Go de mémoire libre pour ${ram.max} Go demandés : fermez des applications (navigateur, Discord…) avant de jouer pour éviter les ralentissements.`);
       warn.classList.remove('hidden');
     } else warn.classList.add('hidden');
     $('profile-hint').textContent = settings.ramMin || settings.jvmArgs ? '· réglages personnalisés' : `· profil ${PROFILE_NAMES[active]}`;
@@ -1310,9 +1354,9 @@
     const sys = state.system || await invoke('get_system_overview', { profile: null }).catch(() => null);
     if (!sys) return toast('Impossible de lire le matériel du PC.');
     const rec = sys.recommended_profile;
-    await applyProfile(rec, `⚡ Optimisé pour votre PC : profil ${PROFILE_NAMES[rec]}.`);
+    await applyProfile(rec, `Optimisé pour votre PC : profil ${PROFILE_NAMES[rec]}.`);
     const ram = launchRam();
-    toast(`⚡ Optimisé pour votre PC (${sys.total_ram_gb} Go, ${sys.cpu_cores} cœurs) : profil ${PROFILE_NAMES[rec]}, ${ram.min}–${ram.max} Go.`);
+    toast(`Optimisé pour votre PC (${sys.total_ram_gb} Go, ${sys.cpu_cores} cœurs) : profil ${PROFILE_NAMES[rec]}, ${ram.min}–${ram.max} Go.`, 'bolt');
   });
   function onRamInput(which) {
     if (which === 'min' && Number($('ram-min').value) > Number($('ram-max').value)) $('ram-max').value = $('ram-min').value;
@@ -1384,10 +1428,10 @@
     st.textContent = 'Test du panel…';
     try {
       const base = await invoke('set_panel_url', { url: $('panel-url').value });
-      st.textContent = `✅ Panel utilisé : ${base}`;
+      setIconText(st, 'check-circle', `Panel utilisé : ${base}`);
       await loadConfig();
       loadStatuses(); loadNotifications(); loadLauncherContent(); loadGameEvents();
-    } catch (err) { st.textContent = `❌ ${errMsg(err)}`; }
+    } catch (err) { setIconText(st, 'x-circle', errMsg(err)); }
   });
 
   async function renderOptionalMods() {
@@ -1418,7 +1462,7 @@
       box.append(el('label', { class: 'mod' }, [input, el('div', null, [
         el('strong', { text: info.name || file }),
         info.description ? el('div', { class: 'desc', text: info.description }) : null,
-        info.recommanded ? el('div', { class: 'desc', text: '⭐ Recommandé' }) : null,
+        info.recommanded ? el('div', { class: 'desc', icon: 'star', text: 'Recommandé' }) : null,
       ])]));
     }
   }
@@ -1467,7 +1511,7 @@
       const net = lastReport.split('--- Réseau ---')[1] || '';
       for (const line of net.split('\n').slice(1, 5)) {
         const m = /^(\S+) : (OK|ÉCHEC) \((\d+) ms\)(.*)$/.exec(line.trim());
-        if (m) summary.append(el('div', { class: `probe ${m[2] === 'OK' ? 'ok' : 'ko'}` }, [el('strong', { text: `${m[2] === 'OK' ? '✔' : '✖'} ${m[1]}` }), el('div', { class: 'muted', text: `${m[3]} ms${m[4]}` })]));
+        if (m) summary.append(el('div', { class: `probe ${m[2] === 'OK' ? 'ok' : 'ko'}` }, [el('strong', { icon: m[2] === 'OK' ? 'check' : 'x-mark', text: m[1] }), el('div', { class: 'muted', text: `${m[3]} ms${m[4]}` })]));
       }
     } catch (err) {
       report.textContent = `Diagnostic impossible : ${errMsg(err)}`;
@@ -1492,7 +1536,7 @@
     $('diag-status').textContent = 'Envoi…';
     try {
       const r = await invoke('send_diagnostic', { instance: settings.instance, report: lastReport });
-      $('diag-status').textContent = r.sent ? '✅ Rapport envoyé à l’équipe. Merci !' : 'Le panel ne reçoit pas encore les rapports : utilisez « Copier » et envoyez-le sur Discord.';
+      if (r.sent) setIconText($('diag-status'), 'check-circle', 'Rapport envoyé à l’équipe. Merci !'); else $('diag-status').textContent = 'Le panel ne reçoit pas encore les rapports : utilisez « Copier » et envoyez-le sur Discord.';
     } catch (err) { $('diag-status').textContent = `Envoi impossible : ${errMsg(err)}. Utilisez « Copier ».`; }
   });
   document.addEventListener('keydown', (e) => {
@@ -1829,7 +1873,7 @@
       on('launcher://game-exit', (e) => onGameExit(e.payload)),
       on('launcher://game-crash', (e) => onGameCrash(e.payload)),
       on('launcher://tray-play', () => play(settings.joinServer)),
-      on('launcher://game-slow', () => toast('🐢 Le jeu met longtemps à s’ouvrir. Patientez encore un peu ; s’il n’apparaît pas, lancez un diagnostic.')),
+      on('launcher://game-slow', () => toast('Le jeu met longtemps à s’ouvrir. Patientez encore un peu ; s’il n’apparaît pas, lancez un diagnostic.', 'clock')),
       on('launcher://update-progress', (e) => { const p = e.payload || {}; $('update-fill').style.width = `${p.total ? Math.round((p.downloaded / p.total) * 100) : 0}%`; }),
       on('launcher://update-error', (e) => { $('update-overlay').classList.add('hidden'); toast(`Mise à jour impossible : ${e.payload}`); }),
     ]);
