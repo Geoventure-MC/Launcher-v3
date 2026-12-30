@@ -6,6 +6,7 @@ pub mod downloader;
 pub mod error;
 pub mod extras;
 pub mod forge;
+pub mod hash_cache;
 pub mod install;
 pub mod java;
 pub mod launch;

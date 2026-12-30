@@ -917,25 +917,36 @@
       : 'Vérification…';
   }
 
-  // Vitesse (moyenne glissante sur ~3 s) et temps restant estimé par étape.
-  const rateState = { phase: '', start: 0, samples: [] };
+  // Vitesse lissée (sur quelques secondes) et temps restant, recalculés 4 fois par seconde au plus.
+  const rateState = { phase: '', total: 0, start: 0, time: 0, bytes: 0, speed: 0, text: '' };
   function progressRate(p) {
     const now = Date.now();
-    if (p.phase !== rateState.phase || p.completed === 0) {
-      Object.assign(rateState, { phase: p.phase, start: now, samples: [] });
+    const bytes = p.bytes || 0;
+    // Nouvelle étape ou nouveau lot de fichiers : on repart de zéro.
+    if (p.phase !== rateState.phase || p.total !== rateState.total || bytes < rateState.bytes) {
+      Object.assign(rateState, { phase: p.phase, total: p.total, start: now, time: now, bytes, speed: 0, text: '' });
       return '';
     }
-    rateState.samples.push([now, p.bytes || 0]);
-    while (rateState.samples.length > 2 && now - rateState.samples[0][0] > 3000) rateState.samples.shift();
+    const dt = now - rateState.time;
+    if (dt < 250) return rateState.text;
+    const current = ((bytes - rateState.bytes) * 1000) / dt;
+    rateState.speed = rateState.speed ? rateState.speed + (current - rateState.speed) * (1 - Math.exp(-dt / 3000)) : current;
+    Object.assign(rateState, { time: now, bytes });
     const parts = [];
-    const [t0, b0] = rateState.samples[0];
-    if (now - t0 > 500 && p.bytes > b0) parts.push(`${formatSpeed(((p.bytes - b0) * 1000) / (now - t0))}`);
+    if (rateState.speed >= 1024) parts.push(formatSpeed(rateState.speed));
     const elapsed = now - rateState.start;
-    if (elapsed > 3000 && p.total > p.completed) {
-      const left = (elapsed / p.completed) * (p.total - p.completed);
-      parts.push(`encore ${formatLeft(left)}`);
+    if (elapsed > 3000) {
+      // Au poids quand les tailles sont connues, sinon au nombre de fichiers.
+      let left = 0;
+      if (p.bytes_left != null) {
+        if (rateState.speed >= 1024) left = (p.bytes_left * 1000) / rateState.speed;
+      } else if (p.completed > 0 && p.total > p.completed) {
+        left = (elapsed / p.completed) * (p.total - p.completed);
+      }
+      if (left > 0) parts.push(`encore ${formatLeft(left)}`);
     }
-    return parts.join(' · ');
+    rateState.text = parts.join(' · ');
+    return rateState.text;
   }
   function formatSpeed(bps) {
     if (bps >= 1048576) return `${(bps / 1048576).toFixed(1).replace('.', ',')} Mo/s`;
@@ -1490,6 +1501,7 @@
   async function openDiagnostic() {
     $('diag-overlay').classList.remove('hidden');
     $('diag-status').textContent = '';
+    $('diag-id-row').classList.add('hidden');
     await runDiagnostic();
   }
   async function runDiagnostic() {
@@ -1534,10 +1546,18 @@
   });
   $('diag-send').addEventListener('click', async () => {
     $('diag-status').textContent = 'Envoi…';
+    $('diag-id-row').classList.add('hidden');
     try {
       const r = await invoke('send_diagnostic', { instance: settings.instance, report: lastReport });
+      if (r.sent && r.short_id) {
+        $('diag-id').textContent = r.short_id;
+        $('diag-id-row').classList.remove('hidden');
+      }
       if (r.sent) setIconText($('diag-status'), 'check-circle', 'Rapport envoyé à l’équipe. Merci !'); else $('diag-status').textContent = 'Le panel ne reçoit pas encore les rapports : utilisez « Copier » et envoyez-le sur Discord.';
     } catch (err) { $('diag-status').textContent = `Envoi impossible : ${errMsg(err)}. Utilisez « Copier ».`; }
+  });
+  $('diag-id-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('diag-id').textContent); $('diag-status').textContent = 'Identifiant copié.'; } catch (_) { $('diag-status').textContent = 'Copie impossible.'; }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') ['diag-overlay', 'crash-overlay', 'whatsnew-overlay'].forEach((id) => $(id).classList.add('hidden'));

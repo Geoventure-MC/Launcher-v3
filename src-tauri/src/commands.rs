@@ -7,6 +7,7 @@ use crate::downloader::{
 };
 use crate::downloader::{cleanup_stale_mods, sync_files, SyncOptions};
 use crate::error::{LauncherError, LauncherResult};
+use crate::hash_cache::HashCache;
 use crate::install::{apply_forge_window_settings, install_early_theme, InstallProgress, Installer};
 use crate::java::probe_java_version;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +16,7 @@ use crate::forge::{resolve_installed_loader_plan, ForgeResolveRequest};
 use crate::java::{detect_installed_jdks, resolve_java17, JavaInstallation};
 use crate::launch::{
     build_forge_1_20_1_args, build_performance_profile, recommend_profile, resolve_game_directory,
-    spawn_forge_process, spawn_resolved_forge_with_exit, ForgeLaunchConfig, PerformancePlan,
+    check_data_directory, spawn_forge_process, spawn_resolved_forge_with_exit, ForgeLaunchConfig, PerformancePlan,
     PerformanceProfileId,
 };
 use crate::logs::{LogEntry, LogLevel, LogStore};
@@ -768,7 +769,9 @@ async fn run_launch(
         "geoventure",
         ch,
     );
-    tokio::fs::create_dir_all(&game_dir).await?;
+    check_data_directory(&req.data_directory, &game_dir)?;
+    // Fichiers inchangés depuis le dernier lancement : pas relus (relecture complète chaque semaine).
+    let cache = Arc::new(HashCache::load(&state.cache_dir));
     emit_log(
         app,
         &state.logs,
@@ -781,6 +784,7 @@ async fn run_launch(
     let app_l = app.clone();
     let logs_l = state.logs.clone();
     let installer = Installer {
+        cache: Some(Arc::clone(&cache)),
         http: PanelClient::download_client()?,
         game_dir: game_dir.clone(),
         on_progress: Arc::new(move |p| {
@@ -859,6 +863,7 @@ async fn run_launch(
             total: 0,
             current_file: String::new(),
             bytes: 0,
+            bytes_left: None,
         },
     );
     let mut ignored = req.ignored.clone();
@@ -874,7 +879,7 @@ async fn run_launch(
                 PanelClient::download_client()?,
                 &manifest,
                 &game_dir,
-                &SyncOptions::modpack(ignored.clone()),
+                &SyncOptions { cache: Some(Arc::clone(&cache)), ..SyncOptions::modpack(ignored.clone()) },
                 move |p| {
                     let _ = app_m.emit(
                         "launcher://install-progress",
@@ -885,6 +890,7 @@ async fn run_launch(
                             total: p.total,
                             current_file: p.current_file,
                             bytes: p.downloaded_bytes,
+                            bytes_left: p.remaining_bytes,
                         },
                     );
                 },
@@ -995,8 +1001,10 @@ async fn run_launch(
             total: 1,
             current_file: String::new(),
             bytes: 0,
+            bytes_left: None,
         },
     );
+    let _ = cache.save();
     emit_log(
         app,
         &state.logs,
@@ -1231,6 +1239,9 @@ pub async fn repair_instance(
 ) -> LauncherResult<DiffScanReport> {
     let ch = channel.as_deref().unwrap_or("stable");
     let game_dir = resolve_game_directory(&state.data_root_dir, &data_directory, instance.as_deref(), "geoventure", ch);
+    check_data_directory(&data_directory, &game_dir)?;
+    // Réparer relit tout, et le prochain lancement aussi (Java, librairies…).
+    HashCache::clear(&state.cache_dir);
     let _ = tokio::fs::remove_file(crate::config::cache_file_path(&state.cache_dir, instance.as_deref(), ch)).await;
     let manifest = state.panel().fetch_modpack_manifest(instance.as_deref(), ch).await?;
     let mut ign = ignored.unwrap_or_default();
@@ -1704,11 +1715,14 @@ pub async fn send_diagnostic(
         .base_url()
         .join("utils/diagnostic")
         .map_err(|e| LauncherError::InvalidUrl(e.to_string()))?;
+    // Identifiant à donner à l'équipe ; repris dans le rapport tant que le panel ignore `short_id`.
+    let short_id = crate::extras::short_id();
     let body = serde_json::json!({
         "launcherVersion": app.package_info().version.to_string(),
         "instance": instance,
         "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        "report": report,
+        "report": crate::extras::report_with_id(report, &short_id),
+        "short_id": short_id,
     });
     let resp = panel
         .http_client()
@@ -1719,7 +1733,7 @@ pub async fn send_diagnostic(
         .map_err(|e| LauncherError::Network { url: url.to_string(), message: e.to_string() })?;
     let status = resp.status().as_u16();
     Ok(match status {
-        200..=299 => serde_json::json!({ "sent": true, "status": status }),
+        200..=299 => serde_json::json!({ "sent": true, "status": status, "short_id": short_id }),
         404 | 405 | 501 => serde_json::json!({ "sent": false, "unsupported": true, "status": status }),
         _ => return Err(LauncherError::HttpStatus { status, url: url.to_string() }),
     })

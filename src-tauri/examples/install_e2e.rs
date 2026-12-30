@@ -9,6 +9,7 @@
 use geoventure_launcher_lib::config::PanelClient;
 use geoventure_launcher_lib::downloader::{cleanup_stale_mods, sync_files, SyncOptions};
 use geoventure_launcher_lib::forge::{resolve_installed_forge_plan, ForgeResolveRequest};
+use geoventure_launcher_lib::hash_cache::HashCache;
 use geoventure_launcher_lib::install::Installer;
 use geoventure_launcher_lib::launch::spawn_resolved_forge;
 use geoventure_launcher_lib::logs::LogStore;
@@ -31,7 +32,10 @@ async fn main() {
         .config;
     println!("Panel : MC {} / {}", cfg.game_version, cfg.loader.build);
 
+    // Même mémoire des empreintes que le launcher : relancer l'essai mesure un lancement suivant.
+    let cache = Arc::new(HashCache::load(&game_dir.join(".cache")));
     let installer = Installer {
+        cache: Some(Arc::clone(&cache)),
         http: PanelClient::download_client().unwrap(),
         game_dir: game_dir.clone(),
         on_progress: Arc::new(|p| {
@@ -57,7 +61,7 @@ async fn main() {
         PanelClient::download_client().unwrap(),
         &manifest,
         &game_dir,
-        &SyncOptions::modpack(cfg.ignored.clone()),
+        &SyncOptions { cache: Some(Arc::clone(&cache)), ..SyncOptions::modpack(cfg.ignored.clone()) },
         |_| {},
     )
     .await
@@ -71,6 +75,9 @@ async fn main() {
         removed.len(),
         t0.elapsed()
     );
+
+    cache.save().unwrap();
+    println!("== empreintes : {} fichiers relus", cache.reads());
 
     let plan = resolve_installed_forge_plan(&ForgeResolveRequest {
         game_dir: game_dir.clone(),

@@ -32,6 +32,7 @@ async fn main() {
     println!("Panel : MC {} / {}", cfg.game_version, cfg.loader.build);
 
     let installer = Installer {
+        cache: None,
         http: PanelClient::download_client().unwrap(),
         game_dir: game_dir.clone(),
         on_progress: Arc::new(|p| {

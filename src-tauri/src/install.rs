@@ -19,6 +19,7 @@ use crate::downloader::{
 };
 use crate::error::{LauncherError, LauncherResult};
 use crate::forge::{forge_version_id, normalize_forge_version};
+use crate::hash_cache::HashCache;
 use crate::logs::LogLevel;
 use serde::Serialize;
 use serde_json::Value;
@@ -52,6 +53,8 @@ pub struct InstallProgress {
     pub current_file: String,
     /// Octets téléchargés depuis le début de l'étape (vitesse affichée par l'interface).
     pub bytes: u64,
+    /// Octets restant à télécharger (temps restant), si connus.
+    pub bytes_left: Option<u64>,
 }
 
 pub type ProgressFn = Arc<dyn Fn(InstallProgress) + Send + Sync>;
@@ -63,6 +66,8 @@ pub struct Installer {
     pub game_dir: PathBuf,
     pub on_progress: ProgressFn,
     pub on_log: LogFn,
+    /// Mémoire des empreintes : les fichiers inchangés ne sont pas relus.
+    pub cache: Option<Arc<HashCache>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -180,6 +185,7 @@ impl Installer {
             total: p.total,
             current_file: p.current_file.clone(),
             bytes: p.downloaded_bytes,
+            bytes_left: p.remaining_bytes,
         });
     }
 
@@ -191,6 +197,7 @@ impl Installer {
             total: 0,
             current_file: String::new(),
             bytes: 0,
+            bytes_left: None,
         });
     }
 
@@ -211,7 +218,7 @@ impl Installer {
             self.http.clone(),
             files,
             base,
-            &SyncOptions::game_files(mode),
+            &SyncOptions { cache: self.cache.clone(), ..SyncOptions::game_files(mode) },
             move |p| me.progress(phase, label, &p),
         ))
         .await?;
@@ -928,9 +935,10 @@ impl Installer {
                 total,
                 current_file: task.clone(),
                 bytes: 0,
+                bytes_left: None,
             });
 
-            if !outputs.is_empty() && outputs_ok(&outputs) {
+            if !outputs.is_empty() && outputs_ok(&outputs, self.cache.as_deref()) {
                 continue;
             }
             if outputs.is_empty() && processor_output_exists(&task, &args) {
@@ -1003,7 +1011,7 @@ impl Installer {
             }
             self.run_with_idle_timeout(cmd, &task).await?;
 
-            if !outputs.is_empty() && !outputs_ok(&outputs) {
+            if !outputs.is_empty() && !outputs_ok(&outputs, None) {
                 return Err(LauncherError::InvalidLaunchConfig(format!(
                     "Le patch Forge « {task} » a produit un fichier invalide. Relancez ; si ça recommence, supprimez le dossier loader/forge."
                 )));
@@ -1192,9 +1200,12 @@ fn processor_output_exists(_task: &str, args: &[String]) -> bool {
     }
 }
 
-fn outputs_ok(outputs: &[(String, String)]) -> bool {
+fn outputs_ok(outputs: &[(String, String)], cache: Option<&HashCache>) -> bool {
     outputs.iter().all(|(file, sha)| {
-        sha1_file_sync(Path::new(file))
+        match cache {
+            Some(c) => c.hashes(Path::new(file), true, false).ok().and_then(|h| h.sha1),
+            None => sha1_file_sync(Path::new(file)),
+        }
             .map(|actual| actual.eq_ignore_ascii_case(sha))
             .unwrap_or(false)
     })

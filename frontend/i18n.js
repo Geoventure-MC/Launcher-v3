@@ -7,6 +7,7 @@
 
   const EXACT = {
     // Navigation, en-têtes
+    'Identifiant à donner à l’équipe :': 'ID to give the team:', 'Copier l’identifiant': 'Copy ID', 'Identifiant copié.': 'ID copied.',
     'Accueil': 'Home', 'Mon profil': 'My profile', 'Profil': 'Profile', 'Performances': 'Performance', 'Performances': 'Performance',
     'Diagnostic': 'Diagnostics', 'Diagnostic': 'Diagnostics', 'Console': 'Console', 'Réglages': 'Settings', 'Navigation': 'Navigation',
     'Serveurs': 'Servers', 'Canal': 'Channel', 'Stable': 'Stable', 'Test': 'Test', 'Jouer': 'Play', 'Compte': 'Account',
@@ -171,7 +172,7 @@
     [/^Succès débloqué : (.+) \(\+(\d+) pts\)$/, 'Achievement unlocked: $1 (+$2 pts)'],
     [/^(\d+) fichiers vérifiés · (\d+) abîmé\(s\) supprimé\(s\) · (\d+) manquant\(s\)\. Cliquez sur Jouer pour terminer\.$/, '$1 files checked · $2 damaged removed · $3 missing. Click Play to finish.'],
     [/^Impossible de changer ce mod : (.+)$/, 'Unable to change this mod: $1'], [/^Impossible : (.+)$/, 'Failed: $1'],
-    [/^(\d+) \/ (\d+) · (.*)$/, (m, a, b, rest) => `${a} / ${b} · ${rest.replace(/encore ([^·]+?)(\s*·|$)/, '$1 left$2').replace(/Mo\/s/, 'MB/s').replace(/Ko\/s/, 'KB/s')}`],
+    [/^(\d+) \/ (\d+) · (.*)$/, (m, a, b, rest) => `${a} / ${b} · ${rest.replace(/encore ([^·]+?)(\s*·|$)/, '$1 left$2').replace(/(\d),(\d) Mo\/s/, '$1.$2 MB/s').replace(/Ko\/s/, 'KB/s')}`],
     [/^Thème : (.+)$/, 'Theme: $1'],
     [/^Processus (\d+)$/, 'Process $1'], [/^Actualité (\d+)$/, 'News $1'],
   ];

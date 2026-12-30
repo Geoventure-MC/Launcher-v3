@@ -227,6 +227,31 @@ pub fn resolve_game_directory(
     base.join("instances").join(folder)
 }
 
+/// Refuse un dossier de jeu contenant « .. », relatif ou dans lequel on ne peut pas écrire.
+/// Le dossier est créé s'il n'existe pas encore.
+pub fn check_data_directory(data_directory_name: &str, game_dir: &Path) -> LauncherResult<()> {
+    let refuse = |why: String| {
+        Err(LauncherError::InvalidLaunchConfig(format!(
+            "Dossier du jeu refusé ({}) : {why}.",
+            game_dir.display()
+        )))
+    };
+    if data_directory_name.split(['/', '\\']).any(|part| part.trim() == "..")
+        || game_dir.components().any(|c| c == std::path::Component::ParentDir)
+    {
+        return refuse("le chemin contient « .. »".into());
+    }
+    if !game_dir.is_absolute() {
+        return refuse("le chemin n'est pas absolu".into());
+    }
+    let probe = game_dir.join(format!(".test-ecriture-{}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(game_dir).and_then(|()| std::fs::write(&probe, b"")) {
+        return refuse(format!("impossible d'y écrire ({e}). Vérifiez les droits du dossier ou l'antivirus"));
+    }
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForgeLaunchConfig {
     pub java_bin: String,
@@ -613,5 +638,24 @@ mod tests {
         assert!(args.contains(&"play.geoventure.fr".to_string()));
         // Port par défaut 25565 omis volontairement
         assert!(!args.contains(&"--port".to_string()));
+    }
+
+    #[test]
+    fn data_directory_must_be_absolute_without_parent_and_writable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = tmp.path().join(".Nexus");
+        check_data_directory("Nexus", &ok).unwrap();
+        assert!(ok.is_dir());
+        assert_eq!(std::fs::read_dir(&ok).unwrap().count(), 0, "le fichier d'essai est retiré");
+
+        let message = |name: &str, dir: &Path| check_data_directory(name, dir).unwrap_err().to_string();
+        assert!(message("Nexus/../..", &ok).contains("« .. »"));
+        assert!(message("..\\ailleurs", &ok).contains("« .. »"));
+        assert!(message("Nexus", &tmp.path().join("a").join("..").join("b")).contains("« .. »"));
+        assert!(message("Nexus", Path::new("relatif/.Nexus")).contains("absolu"));
+        // Un fichier à la place du dossier : impossible d'y écrire.
+        let file = tmp.path().join("fichier");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(message("fichier", &file).contains("impossible d'y écrire"));
     }
 }

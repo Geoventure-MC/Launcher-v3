@@ -82,6 +82,8 @@
     check_launcher_update: () => ({ current: '2.0.9', available: false }),
     launch_instance: () => { setTimeout(() => window.__emit('launcher://launch-result', { ok: true, pid: 4242 }), 50); return null; },
     kill_game: () => true,
+    collect_diagnostic: () => '=== Diagnostic ===',
+    send_diagnostic: () => ({ sent: true, status: 200, short_id: 'GV-7K3M-Q9TP' }),
     list_content: () => ({ entries: [], shader_loader: false, shaders_enabled: false, shader_pack: null }),
     detect_jdks: () => [],
     get_panel_url: () => ({ current: 'https://launcher.geoventure.fr/', default: 'https://launcher.geoventure.fr/' }),

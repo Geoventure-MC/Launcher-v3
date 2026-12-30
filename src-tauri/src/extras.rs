@@ -4,11 +4,13 @@
 use crate::error::{LauncherError, LauncherResult};
 use regex::Regex;
 use serde::Serialize;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const MASK: &str = "[masqué]";
+pub const IP_MASK: &str = "[IP masquée]";
 
 // ---------------------------------------------------------------------------------------------
 // Actualité
@@ -143,8 +145,9 @@ pub async fn fetch_news(http: &reqwest::Client, site_url: &str) -> LauncherResul
 // ---------------------------------------------------------------------------------------------
 
 /// Masque ce qui ne doit pas quitter le PC du joueur : jetons connus, dossier personnel,
-/// arguments sensibles, en-têtes d'authentification, JWT, e-mails, longues empreintes hexadécimales.
-/// Mêmes règles que `utils/diagnostic.js` du launcher Electron.
+/// arguments sensibles, en-têtes d'authentification, JWT, e-mails, longues empreintes hexadécimales,
+/// adresses IP.
+/// Mêmes règles que `utils/diagnostic.js` du launcher Electron (adresses IP en plus).
 pub fn redact(text: &str, homes: &[String], secrets: &[String]) -> String {
     let mut out = text.to_string();
     let mut secrets: Vec<&String> = secrets.iter().filter(|s| s.len() >= 6).collect();
@@ -194,7 +197,130 @@ pub fn redact(text: &str, homes: &[String], secrets: &[String]) -> String {
     for (re, rep) in rules {
         out = re.replace_all(&out, rep.as_str()).to_string();
     }
-    out
+    mask_ipv4(&mask_ipv6(&out))
+}
+
+fn is_word(c: Option<char>) -> bool {
+    c.is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Adresses IPv6 (la boucle locale `::1` reste lisible). `std::vector`, les heures et les
+/// adresses matérielles ne sont pas des adresses IPv6 valides ou sont collées à un mot.
+fn mask_ipv6(text: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?:[0-9A-Fa-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{0,4})(?:%[0-9A-Za-z]+)?")
+            .unwrap()
+    });
+    re.replace_all(text, |caps: &regex::Captures| {
+        let m = caps.get(0).unwrap();
+        let mut addr = m.as_str();
+        // Un « : » isolé avant ou après est de la ponctuation.
+        let (mut head, mut tail) = ("", "");
+        if addr.starts_with(':') && !addr.starts_with("::") {
+            (head, addr) = (":", &addr[1..]);
+        }
+        if addr.ends_with(':') && !addr.ends_with("::") {
+            (addr, tail) = (&addr[..addr.len() - 1], ":");
+        }
+        let glued = (head.is_empty() && is_word(text[..m.start()].chars().next_back()))
+            || (tail.is_empty() && is_word(text[m.end()..].chars().next()));
+        let bare = addr.split('%').next().unwrap_or(addr);
+        match bare.parse::<Ipv6Addr>() {
+            Ok(ip) if !glued && !ip.is_loopback() && bare.bytes().any(|b| b.is_ascii_digit()) => {
+                format!("{head}{IP_MASK}{tail}")
+            }
+            _ => m.as_str().to_string(),
+        }
+    })
+    .into_owned()
+}
+
+/// Adresses IPv4, sauf la boucle locale et `0.0.0.0`. Un nombre à quatre parties qui a l'air
+/// d'une version (`forge-15.2.0.27`, `version 17.0.8.1`, `1.20.1.0`) reste lisible.
+fn mask_ipv4(text: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    static VERSION: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"\d{1,3}(?:\.\d{1,3}){3}").unwrap());
+    let version = VERSION.get_or_init(|| {
+        Regex::new(r#"(?i)(?:\b(?:v|ver|version|build|java|forge|neoforge|minecraft|driver|pilote)\.?[ \t]*[:=]?[ \t"'(]*|\|[ \t]*)$"#)
+            .unwrap()
+    });
+    re.replace_all(text, |caps: &regex::Captures| {
+        let m = caps.get(0).unwrap();
+        let keep = m.as_str().to_string();
+        let Ok(ip) = m.as_str().parse::<Ipv4Addr>() else {
+            return keep;
+        };
+        if ip.is_loopback() || ip.is_unspecified() {
+            return keep;
+        }
+        let before = &text[..m.start()];
+        let prev = before.chars().next_back();
+        let mut after = text[m.end()..].chars();
+        let (next, then) = (after.next(), after.next());
+        // Morceau d'un nombre plus long.
+        if prev.is_some_and(|c| c.is_ascii_digit() || c == '.') {
+            return keep;
+        }
+        // Suivie d'un port : c'est une adresse.
+        if next == Some(':') && then.is_some_and(|c| c.is_ascii_digit()) {
+            return IP_MASK.to_string();
+        }
+        let glued = is_word(prev)
+            || matches!(prev, Some('-' | '+'))
+            || is_word(next)
+            || matches!(next, Some('-' | '+'))
+            || (next == Some('.') && is_word(then));
+        // Dossier d'une librairie : `jei/15.2.0.27/…` (mais pas `http://1.2.3.4/`).
+        let in_path = matches!(prev, Some('/' | '\\'))
+            && !before.ends_with("//")
+            && matches!(next, Some('/' | '\\'));
+        let [a, b, c, d] = ip.octets();
+        let minecraft = a == 1 && (12..=26).contains(&b) && c <= 20 && d <= 20;
+        if glued || in_path || minecraft || version.is_match(before) {
+            keep
+        } else {
+            IP_MASK.to_string()
+        }
+    })
+    .into_owned()
+}
+
+/// Sans 0/O ni 1/I/L : l'identifiant se dicte et se recopie sans erreur.
+const ID_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/// Identifiant court d'un rapport envoyé, `GV-XXXX-XXXX` (ni secret ni donnée personnelle).
+pub fn short_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // Graine aléatoire donnée par le système, mélangée à l'heure.
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    let mut n = hasher.finish();
+    let mut id = String::from("GV-");
+    for i in 0..8 {
+        if i == 4 {
+            id.push('-');
+        }
+        id.push(ID_ALPHABET[(n % ID_ALPHABET.len() as u64) as usize] as char);
+        n /= ID_ALPHABET.len() as u64;
+    }
+    id
+}
+
+/// Ajoute l'identifiant en tête du rapport, sans dépasser la taille acceptée par le panel.
+pub fn report_with_id(report: String, id: &str) -> String {
+    const PANEL_MAX: usize = 300_000;
+    let line = format!("Identifiant : {id}\n");
+    if report.len() + line.len() > PANEL_MAX {
+        report
+    } else {
+        line + &report
+    }
 }
 
 pub fn tail_lines(text: &str, n: usize) -> String {
@@ -297,6 +423,57 @@ mod tests {
         assert!(!out.contains("0123456789abcdef0123456789abcdef0"));
         assert!(!out.contains("secretjeton9"));
         assert!(!out.contains("abc.def.ghi"));
+    }
+
+    #[test]
+    fn redact_masks_ip_addresses() {
+        for (input, expected) in [
+            ("Connexion à 192.168.1.42:25565 refusée", "Connexion à [IP masquée]:25565 refusée"),
+            ("connect /51.38.10.2 timed out", "connect /[IP masquée] timed out"),
+            ("IP 82.64.3.9.", "IP [IP masquée]."),
+            ("(10.0.0.5) ip=172.16.4.1,", "([IP masquée]) ip=[IP masquée],"),
+            ("http://203.0.113.7/data", "http://[IP masquée]/data"),
+            ("adresse 2a01:e0a:1b2:3c4d:5e6f:7a8b:9c0d:1e2f ok", "adresse [IP masquée] ok"),
+            ("[2001:db8::1]:25565", "[[IP masquée]]:25565"),
+            ("refus de 2001:db8::1: délai", "refus de [IP masquée]: délai"),
+            ("Address:fe80::1c2b:3a4d%12 up", "Address:[IP masquée] up"),
+            ("::ffff:192.168.0.3", "[IP masquée]"),
+        ] {
+            assert_eq!(redact(input, &[], &[]), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn redact_keeps_versions_times_and_code() {
+        for text in [
+            "Minecraft 1.20.1.0",
+            "1.20.1.0",
+            "mods/jei-1.20.1-forge-15.2.0.27.jar",
+            "libraries/mezz/jei/15.2.0.27/jei.jar",
+            "|Just Enough Items |jei |15.2.0.27 |DONE",
+            "version 10.3.2.1 · Java 17.0.8.1 · v2.4.6.8",
+            "pilote 31.0.101.2111 et 27.21.14.5671, Windows 10.0.26100.1",
+            "[30Dec2026 12:34:56.789] [main/INFO]",
+            "std::vector<int>, Foo::add, a::b, aa:bb:cc:dd:ee:ff",
+            "écoute sur 127.0.0.1:8080, 0.0.0.0 et ::1",
+        ] {
+            assert_eq!(redact(text, &[], &[]), text);
+        }
+    }
+
+    #[test]
+    fn short_ids_are_readable_and_distinct() {
+        let ids: std::collections::HashSet<String> = (0..500).map(|_| short_id()).collect();
+        assert_eq!(ids.len(), 500);
+        let shape = Regex::new(r"^GV-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$").unwrap();
+        assert!(ids.iter().all(|id| shape.is_match(id)), "{ids:?}");
+    }
+
+    #[test]
+    fn report_keeps_the_id_within_the_panel_limit() {
+        assert_eq!(report_with_id("a".into(), "GV-AAAA-BBBB"), "Identifiant : GV-AAAA-BBBB\na");
+        let big = "x".repeat(299_990);
+        assert_eq!(report_with_id(big.clone(), "GV-AAAA-BBBB"), big);
     }
 
     #[test]

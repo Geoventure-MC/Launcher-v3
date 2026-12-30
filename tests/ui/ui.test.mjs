@@ -368,3 +368,51 @@ test('icônes : plus d’emoji dans le launcher, ceux du panel sont convertis', 
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('diagnostic : identifiant affiché et copiable après l’envoi', async () => {
+  const { page, context, errors } = await open();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.click('#btn-diag-nav');
+  await page.waitForSelector('#diag-send:not([disabled])');
+  assert.equal(await page.isVisible('#diag-id-row'), false);
+  await page.click('#diag-send');
+  await page.waitForSelector('#diag-id-row:not(.hidden)');
+  assert.equal(await page.textContent('#diag-id'), 'GV-7K3M-Q9TP');
+  await page.click('#diag-id-copy');
+  await page.waitForFunction(() => document.getElementById('diag-status').textContent === 'Identifiant copié.');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'GV-7K3M-Q9TP');
+  // Panel qui ne reçoit pas encore les rapports : rien à recopier.
+  await page.evaluate(() => { window.__MOCK__.send_diagnostic = () => ({ sent: false, unsupported: true, status: 404 }); });
+  await page.click('#diag-send');
+  await page.waitForFunction(() => /ne reçoit pas encore/.test(document.getElementById('diag-status').textContent));
+  assert.equal(await page.isVisible('#diag-id-row'), false);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// Une étape de téléchargement simulée : 1 Mo/s pendant un peu plus de 3 secondes, 60 Mo restants.
+async function download(page) {
+  await page.evaluate(async () => {
+    const start = Date.now();
+    for (let i = 0; i <= 17; i += 1) {
+      window.__emit('launcher://install-progress', { phase: 'modpack', label: 'Modpack', completed: 0, total: 3, current_file: 'mods/gros.jar',
+        bytes: Math.round((Date.now() - start) * 1048.576), bytes_left: 60 * 1048576 });
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  });
+  return page.textContent('#progress-text');
+}
+
+test('téléchargement : vitesse et temps restant, même pendant un seul gros fichier', async () => {
+  const { page, context, errors } = await open();
+  assert.match(await download(page), /^0 \/ 3 · (0,9|1,0|1,1) Mo\/s · encore (5\d s|1 min) · gros\.jar$/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('téléchargement : vitesse et temps restant en anglais', async () => {
+  const { page, context, errors } = await open({ locale: 'en-GB' });
+  assert.match(await download(page), /^0 \/ 3 · (0\.9|1\.0|1\.1) MB\/s · (5\d s|1 min) left · gros\.jar$/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
