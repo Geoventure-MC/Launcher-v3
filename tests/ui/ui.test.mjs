@@ -390,13 +390,13 @@ test('diagnostic : identifiant affiché et copiable après l’envoi', async () 
   await context.close();
 });
 
-// Une étape de téléchargement simulée : 1 Mo/s pendant un peu plus de 3 secondes, 60 Mo restants.
+// Une étape de téléchargement simulée : 2 Mo/s pendant un peu plus de 3 secondes, 120 Mo restants (loin de la limite Ko/Mo).
 async function download(page) {
   await page.evaluate(async () => {
     const start = Date.now();
     for (let i = 0; i <= 17; i += 1) {
       window.__emit('launcher://install-progress', { phase: 'modpack', label: 'Modpack', completed: 0, total: 3, current_file: 'mods/gros.jar',
-        bytes: Math.round((Date.now() - start) * 1048.576), bytes_left: 60 * 1048576 });
+        bytes: Math.round((Date.now() - start) * 2097.152), bytes_left: 120 * 1048576 });
       await new Promise((r) => setTimeout(r, 200));
     }
   });
@@ -405,14 +405,74 @@ async function download(page) {
 
 test('téléchargement : vitesse et temps restant, même pendant un seul gros fichier', async () => {
   const { page, context, errors } = await open();
-  assert.match(await download(page), /^0 \/ 3 · (0,9|1,0|1,1) Mo\/s · encore (5\d s|1 min) · gros\.jar$/);
+  assert.match(await download(page), /^0 \/ 3 · (1,9|2,0|2,1) Mo\/s · encore (5\d s|1 min) · gros\.jar$/);
   assert.deepEqual(errors, []);
   await context.close();
 });
 
 test('téléchargement : vitesse et temps restant en anglais', async () => {
   const { page, context, errors } = await open({ locale: 'en-GB' });
-  assert.match(await download(page), /^0 \/ 3 · (0\.9|1\.0|1\.1) MB\/s · (5\d s|1 min) left · gros\.jar$/);
+  assert.match(await download(page), /^0 \/ 3 · (1\.9|2\.0|2\.1) MB\/s · (5\d s|1 min) left · gros\.jar$/);
   assert.deepEqual(errors, []);
   await context.close();
+});
+
+// ---- Apparence composée dans le panel (UI Studio) ----
+const withLayout = (layout) => `fetch_panel_config: () => ({ offline: false, config: { game_version: '1.20.1', servers: [{ id: 'geoventure', name: 'Geoventure', theme_color: '#4ade80' }], ui_layout: ${JSON.stringify(layout)} } })`;
+const zonesOf = (page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#page-home [data-zone]')].map((z) => [z.dataset.zone, [...z.children].map((n) => n.dataset.ui)])));
+const ORIGIN = { haut: ['actualite', 'raccourcis'], principal: ['decouvrir', 'articles'], cote: ['serveur', 'affluence', 'video', 'merveille', 'evenements', 'installation'] };
+
+test('apparence du panel : thème, blocs, textes, menu et page ajoutée', async () => {
+  const { page, context, errors } = await open({ mockSrc: withLayout({
+    version: 1,
+    theme: { accent: '#38bdf8', bg: '#07141f', panel: '#0e2233', radius: 6 },
+    home: { side: 'gauche', zones: { haut: ['c_abcd1234'], principal: ['articles'] }, hidden: ['installation'] },
+    nav: { side: 'droite', hidden: ['console'] },
+    texts: { play: 'Partir', join: 'Entrer en jeu' },
+    blocks: { c_abcd1234: { title: 'Annonce', text: '<b>texte brut</b>', button: 'Voir', url: 'https://geoventure.fr/' }, c_page1234: { title: 'Règle 1' } },
+    pages: [{ id: 'p_regles12', title: 'Règles', icon: 'scale', blocks: ['c_page1234'] }],
+  }) });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent')), '#38bdf8');
+  assert.deepEqual(await zonesOf(page), { haut: ['c_abcd1234', 'actualite', 'raccourcis'], principal: ['articles', 'decouvrir'], cote: ORIGIN.cote });
+  assert.equal(await page.textContent('[data-ui="c_abcd1234"] .ui-text'), '<b>texte brut</b>');
+  assert.equal(await page.locator('[data-ui="installation"]').isVisible(), false);
+  assert.equal(await page.locator('[data-nav="console"]').isVisible(), false);
+  assert.equal(await page.textContent('#play-label'), 'Partir');
+  assert.equal(await page.textContent('#btn-join'), 'Entrer en jeu');
+  await page.click('[data-ui="c_abcd1234"] button');
+  assert.deepEqual(await calls(page, 'open_url'), [{ url: 'https://geoventure.fr/' }]);
+  await page.click('.ui-nav[title="Règles"]');
+  assert.equal(await page.locator('#page-p_regles12 [data-ui="c_page1234"]').isVisible(), true);
+  assert.equal(await page.locator('#page-home').isVisible(), false);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('apparence du panel : contenu dangereux ou illisible refusé, le bouton Rejoindre reste', async () => {
+  const { page, context, errors } = await open({ mockSrc: withLayout({
+    version: 1,
+    theme: { bg: '#ffffff', image: 'javascript:alert(1)' },
+    home: { zones: 'x', hidden: ['serveur', 'video'] },
+    nav: { hidden: ['settings', 'home'] },
+    blocks: { c_abcd1234: { title: 'x', image: 'http://exemple.fr/a.png', button: 'Clic', url: 'javascript:alert(1)' }, constructor: { title: 'x' } },
+    pages: [null, { id: 'home', title: 'x' }],
+  }) });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--bg')), '');
+  assert.deepEqual(await zonesOf(page), ORIGIN);
+  assert.equal(await page.locator('#btn-join').isVisible(), true);
+  assert.equal(await page.locator('.nav-btn[data-page="home"]').isVisible(), true);
+  assert.equal(await page.locator('.ui-page, .ui-nav').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('apparence du panel : version inconnue ou absente = apparence d’origine', async () => {
+  for (const layout of [null, 'x', [], { version: 2, theme: { accent: '#38bdf8' } }]) {
+    const { page, context, errors } = await open({ mockSrc: withLayout(layout) });
+    assert.deepEqual(await zonesOf(page), ORIGIN);
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent')), '#4ade80');
+    assert.equal(await page.textContent('#play-label'), 'Jouer');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
 });

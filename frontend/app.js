@@ -263,7 +263,7 @@
     return hit ? safeHttps(hit.background) : null;
   }
   function renderBackground() {
-    const src = roleBackground() || artFor(settings.instance, 'bg');
+    const src = roleBackground() || UILAYOUT.background() || artFor(settings.instance, 'bg');
     if (src === lastBg) return;
     lastBg = src;
     const bg = $('backdrop-img');
@@ -296,7 +296,7 @@
       box.append(btn);
     }
     const srv = currentServer() || {};
-    setAccent(srv.theme_color || srv.color);
+    setAccent(UILAYOUT.accent() || srv.theme_color || srv.color);
     $('server-name').textContent = srv.name || 'Geoventure';
     $('server-card-name').textContent = srv.name || 'Geoventure';
     $('server-card-desc').textContent = srv.description || '';
@@ -343,6 +343,11 @@
   // ===========================================================================
   function setBadge(text, cls) { const b = $('status-badge'); b.textContent = text; b.className = `badge ${cls || ''}`; }
 
+  /** Apparence publiée depuis le panel. Une erreur ici ne doit jamais empêcher de jouer. */
+  function applyLayout(layout) {
+    try { UILAYOUT.apply(layout, { showPage, openUrl }); } catch (err) { uiLog('error', `Apparence du panel ignorée : ${errMsg(err)}`); }
+  }
+
   async function loadConfig() {
     setBadge('Chargement…');
     renderChannel();
@@ -373,6 +378,7 @@
       setBadge('Panel injoignable', 'err');
       uiLog('error', `Panel injoignable : ${errMsg(err)}`);
     }
+    if (state.config) applyLayout(state.config.ui_layout);
     renderServers();
     renderChannel();
     renderAlert();
@@ -445,11 +451,11 @@
     const btn = $('btn-play');
     btn.disabled = busy || !!reason;
     btn.classList.toggle('busy', state.launching);
-    $('play-label').textContent = state.launching ? 'Lancement…' : (state.gameRunning ? 'En jeu' : 'Jouer');
+    $('play-label').textContent = state.launching ? 'Lancement…' : (state.gameRunning ? 'En jeu' : UILAYOUT.text('play', 'Jouer'));
     btn.title = reason || (state.gameRunning ? 'Le jeu est ouvert' : 'Jouer');
     // Jeu ouvert : le bouton du serveur devient « Fermer le jeu ».
     $('btn-join').disabled = state.launching || (!state.gameRunning && !!reason);
-    $('btn-join').textContent = state.gameRunning ? 'Fermer le jeu' : (state.launching ? 'Lancement…' : 'Rejoindre le serveur');
+    $('btn-join').textContent = state.gameRunning ? 'Fermer le jeu' : (state.launching ? 'Lancement…' : UILAYOUT.text('join', 'Rejoindre le serveur'));
     $('btn-join').classList.toggle('btn-danger', state.gameRunning);
     $('btn-kill').classList.toggle('hidden', !state.gameRunning);
     $('play-block-reason').textContent = reason;
@@ -1917,6 +1923,13 @@
     renderAccount(restored && restored.account ? restored.account : null);
     await loadSystem();
     $('preload').classList.add('done');
+    // Aperçu de l'UI Studio (panel) : l'éditeur envoie chaque modification. Absent dans le vrai launcher.
+    if (window.__NEXUS_APERCU__) {
+      window.__NEXUS_APERCU__({
+        showPage,
+        setLayout: (layout) => { applyLayout(layout); renderServers(); updatePlayButton(); },
+      });
+    }
 
     loadStatuses(); loadNotifications(); loadGameEvents(); loadAchievements(); loadNews(); loadLauncherContent();
     loadAffluence(); renderVideo(); loadWonder(); updatePresence('launcher'); showWhatsNew();

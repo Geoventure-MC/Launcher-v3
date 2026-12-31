@@ -1150,7 +1150,7 @@ pub fn install_early_theme(game_dir: &Path) -> usize {
     let Ok(mut zip) = open_zip(&jar) else { return 0 };
     let mut files: Vec<(String, String)> = zip
         .file_names()
-        .filter_map(|n| n.strip_prefix(PREFIX).map(|f| (n.to_string(), f.to_string())))
+        .filter_map(|n| n.ok()?.strip_prefix(PREFIX).map(|f| (format!("{PREFIX}{f}"), f.to_string())))
         .filter(|(_, f)| !f.is_empty() && !f.contains(['/', '\\', ':']))
         .collect();
     if files.is_empty() {
@@ -1317,7 +1317,7 @@ fn extract_maven_dir(installer: &Path, libs_dir: &Path) -> LauncherResult<usize>
         let mut f = zip
             .by_index(i)
             .map_err(|e| LauncherError::Internal(e.to_string()))?;
-        let name = f.name().to_string();
+        let name = f.name().map_err(|e| LauncherError::Internal(e.to_string()))?.to_string();
         let Some(rel) = name.strip_prefix("maven/") else { continue };
         if f.is_dir() || rel.is_empty() {
             continue;

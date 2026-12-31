@@ -34,7 +34,8 @@
   <div id="login-screen" class="login-screen hidden">
     <form id="az-login-form" class="login-card">
       <img class="login-logo" src="assets/img/icon.png" alt="" />
-      <h1>Bienvenue sur <span class="accent">Nexus Launcher</span></h1>
+      <h1 data-ui-text="login_title">Bienvenue sur <span class="accent">Nexus Launcher</span></h1>
+      <p class="muted ui-login-text" data-ui-text="login_text"></p>
       <p class="muted">Connectez-vous avec votre compte du site <strong id="login-site">geoventure.fr</strong>.</p>
       <div id="login-accounts" class="login-accounts hidden">
         <p class="muted small">Comptes enregistrés</p>
@@ -91,16 +92,16 @@
         <button class="nav-btn active" data-page="home" title="Accueil" aria-label="Accueil">
           <svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg>
         </button>
-        <button class="nav-btn" data-page="profile" title="Profil et succès" aria-label="Profil et succès">
+        <button class="nav-btn" data-nav="profile" data-page="profile" title="Profil et succès" aria-label="Profil et succès">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 19.5c0-3.6 3.1-5.5 7-5.5s7 1.9 7 5.5"/></svg>
         </button>
-        <button class="nav-btn" id="btn-perf" data-page="settings" data-tab="perf" title="Performances" aria-label="Performances">
+        <button class="nav-btn" id="btn-perf" data-nav="perf" data-page="settings" data-tab="perf" title="Performances" aria-label="Performances">
           <svg viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></svg>
         </button>
-        <button class="nav-btn" id="btn-diag-nav" title="Diagnostic" aria-label="Diagnostic">
+        <button class="nav-btn" id="btn-diag-nav" data-nav="diag" title="Diagnostic" aria-label="Diagnostic">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
         </button>
-        <button class="nav-btn" data-page="console" title="Console" aria-label="Console">
+        <button class="nav-btn" data-nav="console" data-page="console" title="Console" aria-label="Console">
           <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15H16"/></svg>
         </button>
         <button class="nav-btn" data-page="settings" data-tab="game" title="Réglages" aria-label="Réglages">
@@ -129,8 +130,10 @@
         <div id="alert-banner" class="alert-banner hidden"></div>
         <div id="maintenance-box" class="maintenance hidden"></div>
 
+        <!-- Blocs de l’accueil : ordre et zones réglables dans le panel (ui-layout.js) -->
+        <div class="zone" data-zone="haut">
         <!-- Actualité -->
-        <article class="hero reveal" id="news-hero" tabindex="0" aria-roledescription="carrousel">
+        <article class="hero reveal" id="news-hero" data-ui="actualite" tabindex="0" aria-roledescription="carrousel">
           <div class="hero-bg" id="news-hero-bg"></div>
           <div class="hero-shade"></div>
           <div class="hero-body">
@@ -143,21 +146,27 @@
         </article>
 
         <!-- Raccourcis -->
-        <section class="reveal">
-          <h3 class="section-title">Raccourcis</h3>
+        <section class="reveal" data-ui="raccourcis">
+          <h3 class="section-title" data-ui-text="raccourcis">Raccourcis</h3>
           <div class="shortcuts" id="shortcuts"></div>
         </section>
 
-        <div class="home-grid">
-          <section class="reveal">
-            <h3 class="section-title">À découvrir</h3>
-            <div class="discover" id="discover"></div>
-            <h3 class="section-title">Dernières actualités</h3>
-            <div class="news-list" id="news-list"></div>
-          </section>
+        </div>
 
-          <aside class="side-col">
-            <div class="card server-card reveal">
+        <div class="home-grid">
+          <div class="zone" data-zone="principal">
+            <section class="reveal" data-ui="decouvrir">
+              <h3 class="section-title" data-ui-text="decouvrir">À découvrir</h3>
+              <div class="discover" id="discover"></div>
+            </section>
+            <section class="reveal" data-ui="articles">
+              <h3 class="section-title" data-ui-text="articles">Dernières actualités</h3>
+              <div class="news-list" id="news-list"></div>
+            </section>
+          </div>
+
+          <aside class="side-col" data-zone="cote">
+            <div class="card server-card reveal" data-ui="serveur">
               <div class="server-card-top">
                 <img id="server-img" class="server-img" alt="" />
                 <div class="server-card-text">
@@ -175,32 +184,32 @@
               <p id="play-block-reason" class="muted small center"></p>
             </div>
 
-            <div class="card reveal hidden" id="affluence-card">
-              <h3 class="card-title">Affluence <span class="muted small">48 h</span></h3>
+            <div class="card reveal hidden" id="affluence-card" data-ui="affluence">
+              <h3 class="card-title"><span data-ui-text="affluence">Affluence</span> <span class="muted small">48 h</span></h3>
               <div class="affluence" id="affluence-bars" role="img" aria-label="Joueurs connectés heure par heure"></div>
               <p class="muted small" id="affluence-peak"></p>
             </div>
 
-            <div class="card reveal hidden" id="video-card">
-              <h3 class="card-title">Vidéo de la communauté</h3>
+            <div class="card reveal hidden" id="video-card" data-ui="video">
+              <h3 class="card-title" data-ui-text="video">Vidéo de la communauté</h3>
               <button class="video-thumb" id="video-thumb" aria-label="Lire la vidéo"><img id="video-img" alt="" /><span class="video-play" aria-hidden="true">▶</span></button>
               <button class="btn btn-small" id="video-open">Voir sur YouTube</button>
             </div>
 
-            <div class="card reveal hidden" id="wonder-card">
-              <h3 class="card-title"><span data-icon="building-library"></span>Merveille</h3>
+            <div class="card reveal hidden" id="wonder-card" data-ui="merveille">
+              <h3 class="card-title"><span data-icon="building-library"></span><span data-ui-text="merveille">Merveille</span></h3>
               <strong id="wonder-name"></strong>
               <p class="muted small" id="wonder-info"></p>
               <ol class="wonder-rank" id="wonder-rank"></ol>
             </div>
 
-            <div class="card reveal" id="events-card">
-              <h3 class="card-title">Événements</h3>
+            <div class="card reveal" id="events-card" data-ui="evenements">
+              <h3 class="card-title" data-ui-text="evenements">Événements</h3>
               <div id="game-events" class="events"><p class="muted small">Aucun événement pour le moment.</p></div>
             </div>
 
-            <div class="card reveal">
-              <h3 class="card-title">Votre installation</h3>
+            <div class="card reveal" data-ui="installation">
+              <h3 class="card-title" data-ui-text="installation">Votre installation</h3>
               <div class="kv"><span>Version</span><strong id="info-version">—</strong></div>
               <div class="kv"><span>Java</span><strong id="info-java">Java 17 fourni</strong></div>
               <div class="kv"><span>Mémoire</span><strong id="info-ram">—</strong></div>
@@ -501,6 +510,7 @@
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="i18n.js"></script>
   <script src="icons.js"></script>
+  <script src="ui-layout.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

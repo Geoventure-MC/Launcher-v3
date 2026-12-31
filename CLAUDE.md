@@ -30,7 +30,8 @@ Après une modification de `frontend/`, toucher `src-tauri/src/lib.rs` avant `ca
 `downloader.rs` (modpack), `config.rs` (panel), `azauth.rs` (connexion Azuriom), `crash.rs` (analyse des plantages),
 `media.rs` (mods communauté, captures, packs), `discord.rs`, `tray.rs`, `secure.rs` (coffre-fort du système),
 `accounts.rs` (plusieurs comptes du site : `accounts.json` sans jeton, un jeton par compte dans le coffre-fort, migration de l'ancien `azuriom_session.json`).
-`frontend/` : `index.html`, `app.js`, `styles.css`, `i18n.js` (anglais). `tests/ui/` : tests de l'interface.
+`frontend/` : `index.html`, `app.js`, `styles.css`, `i18n.js` (anglais), `ui-layout.js` (apparence reçue du panel, clé `ui_layout` ; mêmes règles que
+`LauncherLayout.php` du panel, puis relancer là-bas `tools/apercu-launcher.php`). `tests/ui/` : tests de l'interface.
 
 ## Contrat avec le panel : à ne pas casser
 
