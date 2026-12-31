@@ -18,6 +18,7 @@ pub mod gpu;
 pub mod gameopts;
 pub mod discord;
 pub mod media;
+pub mod social;
 pub mod tray;
 
 use commands::AppState;
@@ -188,6 +189,13 @@ pub fn run() {
             commands::set_tray_settings,
             commands::send_telemetry,
             commands::desktop_notify,
+            commands::social_heartbeat,
+            commands::social_search,
+            commands::social_friend_action,
+            commands::social_party_action,
+            commands::social_messages_get,
+            commands::social_messages_send,
+            commands::social_message_report,
         ])
         .run(tauri::generate_context!())
         .expect("Erreur lors du démarrage de Nexus Launcher");

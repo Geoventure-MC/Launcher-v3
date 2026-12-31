@@ -1966,6 +1966,111 @@ pub fn desktop_notify(app: AppHandle, title: String, body: String) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+// ============================================================================
+// Système social Nexus (amis, présence multi-instances, groupes, messagerie)
+// ============================================================================
+
+/// Compte qui porte les amis : celui que l'interface désigne (site principal), sinon le compte actif.
+fn social_account(state: &AppState, key: Option<&str>) -> LauncherResult<AzAccount> {
+    let chosen = key
+        .and_then(|k| AccountStore::system(&state.session_dir).get(k).ok().flatten())
+        .filter(|a| !a.access_token.is_empty());
+    chosen.or_else(|| active_account(state)).ok_or_else(|| {
+        LauncherError::Account("Connectez-vous pour accéder à vos amis et groupes.".into())
+    })
+}
+
+#[tauri::command]
+pub async fn social_heartbeat(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    payload: crate::social::HeartbeatPayload,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .heartbeat(payload)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_search(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    query: String,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .search(&query)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_friend_action(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    payload: crate::social::FriendActionPayload,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .friend_action(payload)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_party_action(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    payload: crate::social::PartyActionPayload,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .party_action(payload)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_messages_get(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    payload: crate::social::MessagesQueryPayload,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .get_messages(payload)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_messages_send(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    payload: crate::social::SendMessagePayload,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .send_message(payload)
+        .await
+}
+
+#[tauri::command]
+pub async fn social_message_report(
+    state: State<'_, AppState>,
+    account: Option<String>,
+    message_id: u64,
+) -> LauncherResult<serde_json::Value> {
+    let acc = social_account(&state, account.as_deref())?;
+    let panel = state.panel();
+    crate::social::SocialClient::new(&panel, &acc.site_url, &acc.access_token)
+        .report_message(message_id)
+        .await
+}
+
 #[cfg(test)]
 mod telemetry_tests {
     #[test]

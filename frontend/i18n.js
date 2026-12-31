@@ -8,7 +8,7 @@
   const EXACT = {
     // Navigation, en-têtes
     'Identifiant à donner à l’équipe :': 'ID to give the team:', 'Copier l’identifiant': 'Copy ID', 'Identifiant copié.': 'ID copied.',
-    'Accueil': 'Home', 'Mon profil': 'My profile', 'Profil': 'Profile', 'Performances': 'Performance', 'Performances': 'Performance',
+    'Accueil': 'Home', 'Amis et groupes': 'Friends & Parties', 'Amis & Groupes': 'Friends & Parties', 'Mon profil': 'My profile', 'Profil': 'Profile', 'Performances': 'Performance', 'Performances': 'Performance',
     'Diagnostic': 'Diagnostics', 'Diagnostic': 'Diagnostics', 'Console': 'Console', 'Réglages': 'Settings', 'Navigation': 'Navigation',
     'Serveurs': 'Servers', 'Canal': 'Channel', 'Stable': 'Stable', 'Test': 'Test', 'Jouer': 'Play', 'Compte': 'Account',
     'ACTUALITÉ': 'NEWS', 'Raccourcis': 'Shortcuts', 'À découvrir': 'Discover', 'Dernières actualités': 'Latest news',
@@ -138,6 +138,28 @@
       'The launcher can send anonymous statistics: launches, crashes and startup time. Never your password, e-mail or files. You can change this at any time in Settings › Game.',
     'Me prévenir par une notification (maintenance, événement, plantage) quand le launcher est réduit': 'Notify me (maintenance, event, crash) when the launcher is minimised',
     'Envoyer des statistiques anonymes (lancements, plantages, durée de démarrage) pour aider l’équipe': 'Send anonymous statistics (launches, crashes, startup time) to help the team', 'C’est parti': 'Let’s go', 'Corrections et améliorations.': 'Fixes and improvements.',
+    // Amis & groupes
+    'Ajouter un ami': 'Add a friend', 'Ajouter': 'Add', 'Liste d’amis': 'Friends', 'Demandes d’ami': 'Friend requests', 'Pseudo du joueur': 'Player name',
+    'Reçues': 'Received', 'Envoyées': 'Sent', 'Joueurs bloqués': 'Blocked players', 'Débloquer': 'Unblock', 'Tous': 'All', 'Retirer': 'Remove',
+    'Accepter': 'Accept', 'Refuser': 'Decline', 'Bloquer': 'Block', 'Rejoindre': 'Join', 'Annuler': 'Cancel', 'Confirmer ?': 'Confirm?',
+    'Inviter dans le groupe': 'Invite to party', 'Autres actions': 'More actions', 'Chef du groupe': 'Party leader',
+    'Groupe d’amis': 'Party', 'Groupe': 'Party', 'Privé': 'Private', 'Invitations de groupe': 'Party invites', 'Invitations en attente': 'Pending invites', 'Créer': 'Create',
+    'Lancez le même serveur que vos amis en un clic.': 'Launch the same server as your friends in one click.', 'Nom du groupe (optionnel)': 'Party name (optional)',
+    'Code de groupe': 'Party code', 'Copier le code du groupe': 'Copy the party code', 'Code du groupe copié.': 'Party code copied.',
+    'Quitter le groupe': 'Leave party', 'Lancer ensemble': 'Launch together', 'Rejoindre le lancement': 'Join launch', 'Ignorer': 'Dismiss', 'Envoyer': 'Send',
+    'En ligne': 'Online', 'Hors ligne': 'Offline', 'Dans le launcher': 'In the launcher', 'Ne pas déranger': 'Do not disturb', 'Invisible': 'Invisible', 'En jeu': 'In game',
+    'Aucun ami pour le moment.': 'No friends yet.', 'Personne dans ce filtre.': 'Nobody in this filter.', 'Liste indisponible.': 'List unavailable.',
+    'Exclure': 'Kick', 'Nommer chef': 'Make leader', 'Ami': 'Friend', 'En attente': 'Pending', 'Bloqué': 'Blocked', 'Aucun joueur trouvé.': 'No player found.', 'Recherche indisponible.': 'Search unavailable.',
+    'Écrire un message…': 'Write a message…', 'Statut personnalisé…': 'Custom status…', 'Statut mis à jour.': 'Status updated.', 'Messages effacés après 30 jours.': 'Messages are deleted after 30 days.',
+    'Aucun message pour le moment.': 'No messages yet.', 'Rejoignez un groupe pour lui écrire.': 'Join a party to chat with it.', 'Choisissez un ami dans la liste pour lui écrire.': 'Pick a friend in the list to write to them.',
+    'Messages indisponibles. Nouvel essai dans un instant.': 'Messages unavailable. Retrying shortly.', 'Signaler ce message': 'Report this message',
+    'Cliquez encore pour signaler ce message à l’équipe.': 'Click again to report this message to the team.', 'Message signalé à l’équipe.': 'Message reported to the team.',
+    'Les amis et groupes sont désactivés pour le moment.': 'Friends and parties are turned off for now.', 'Les amis et groupes ne sont pas encore disponibles.': 'Friends and parties are not available yet.',
+    'Connexion impossible : la liste peut être incomplète.': 'Connection failed: the list may be incomplete.', 'Connectez-vous pour retrouver vos amis.': 'Sign in to find your friends.',
+    'Demande refusée.': 'Request declined.', 'Demande annulée.': 'Request cancelled.', 'Vous êtes maintenant amis.': 'You are now friends.', 'Groupe créé.': 'Party created.',
+    'Vous avez rejoint le groupe.': 'You joined the party.', 'Vous avez quitté le groupe.': 'You left the party.', 'Invitation refusée.': 'Invite declined.', 'Invitation annulée.': 'Invite cancelled.',
+    'Serveur du groupe modifié.': 'Party server changed.', 'Le groupe est prévenu.': 'The party has been notified.', 'Fermez d’abord le jeu.': 'Close the game first.',
+    'Ce serveur n’est pas disponible dans votre launcher.': 'This server is not available in your launcher.', 'Vous n’avez pas accès au canal Test de ce serveur.': 'You do not have access to this server’s Test channel.',
   };
 
   const PATTERNS = [
@@ -174,6 +196,13 @@
     [/^Impossible de changer ce mod : (.+)$/, 'Unable to change this mod: $1'], [/^Impossible : (.+)$/, 'Failed: $1'],
     [/^(\d+) \/ (\d+) · (.*)$/, (m, a, b, rest) => `${a} / ${b} · ${rest.replace(/encore ([^·]+?)(\s*·|$)/, '$1 left$2').replace(/(\d),(\d) Mo\/s/, '$1.$2 MB/s').replace(/Ko\/s/, 'KB/s')}`],
     [/^Thème : (.+)$/, 'Theme: $1'],
+    // Pseudos, noms de groupe et statuts personnalisés restent tels quels.
+    [/^(Hors ligne|Dans le launcher|Ne pas déranger|En jeu) · (.+)$/, (m, st, rest) => `${tr(st)} · ${rest}`],
+    [/^Écrire à (.+)$/, 'Write to $1'], [/^Rejoindre (.+)$/, 'Join $1'], [/^Autres actions pour (.+)$/, 'More actions for $1'],
+    [/^Demande envoyée à (.+)\.$/, 'Request sent to $1.'], [/^Invitation envoyée à (.+)\.$/, 'Invite sent to $1.'], [/^(.+) est maintenant votre ami\.$/, '$1 is now your friend.'],
+    [/^(.+) n’est plus votre ami\.$/, '$1 is no longer your friend.'], [/^(.+) est bloqué\.$/, '$1 is blocked.'], [/^(.+) est débloqué\.$/, '$1 is unblocked.'],
+    [/^(.+) est exclu du groupe\.$/, '$1 was kicked from the party.'], [/^(.+) est maintenant chef du groupe\.$/, '$1 is now the party leader.'],
+    [/^Le groupe « (.+) » lance (.+)$/, 'Party “$1” is launching $2'],
     [/^Processus (\d+)$/, 'Process $1'], [/^Actualité (\d+)$/, 'News $1'],
   ];
 
@@ -202,7 +231,7 @@
   }
 
   // Zones jamais traduites : journaux, rapports, contenus venus du site ou du panel.
-  const SKIP = 'pre, textarea, #news-list, #news-hero .hero-body p, #notifications, #community-mods p, .whatsnew';
+  const SKIP = 'pre, textarea, #news-list, #news-hero .hero-body p, #notifications, #community-mods p, .whatsnew, .chat-msg-body';
   const ATTRS = ['title', 'aria-label', 'placeholder'];
 
   function translateNode(node) {

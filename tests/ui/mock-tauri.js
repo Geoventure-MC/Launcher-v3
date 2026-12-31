@@ -88,6 +88,16 @@
     detect_jdks: () => [],
     get_panel_url: () => ({ current: 'https://launcher.geoventure.fr/', default: 'https://launcher.geoventure.fr/' }),
     optional_mods_state: () => ({}),
+    social_heartbeat: () => ({
+      me: { id: 1, username: 'Testeur', site_host: 'geoventure.fr', status: 'online', presence_mode: 'online', current_instance: 'geoventure' },
+      friends: [], incoming_requests: [], outgoing_requests: [], blocked: [], party: null, party_invites: [], unread_dm_total: 0,
+    }),
+    social_search: () => ({ results: [] }),
+    social_friend_action: () => ({ ok: true }),
+    social_party_action: () => ({ ok: true }),
+    social_messages_get: () => ({ messages: [] }),
+    social_message_report: () => ({ ok: true }),
+    social_messages_send: ({ payload }) => ({ ok: true, message: { id: Date.now(), sender_id: 1, sender_name: 'Testeur', body: payload.body, created_at: new Date().toISOString() } }),
   };
   window.__MOCK__ = window.__MOCK__ || {};
   window.__emit = (name, payload) => (listeners[name] || []).forEach((fn) => fn({ event: name, payload }));

@@ -26,7 +26,7 @@ before(async () => {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/index.html`;
-  browser = await chromium.launch();
+  browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 });
 after(async () => { await browser?.close(); server?.close(); });
 
@@ -475,4 +475,376 @@ test('apparence du panel : version inconnue ou absente = apparence d’origine',
     assert.deepEqual(errors, []);
     await context.close();
   }
+});
+
+// ---- Séparation des instances, sites & comptes ------------------------------------------
+const MULTI_SERVERS_MOCK = `
+  fetch_panel_config: (a) => {
+    const inst = (a && a.instance) || 'geoventure';
+    const servers = [
+      { id: 'geoventure', name: 'Geoventure', is_default: true, theme_color: '#4ade80', azauth: 'https://geoventure.fr', own_azauth: 'https://geoventure.fr', site_url: 'https://geoventure.fr', news_url: 'https://geoventure.fr', map_url: 'https://map.geoventure.fr', has_own_site: true, allow_fallback_account: true, geoventure_features: true },
+      { id: 'pokeland', name: 'Pokéland', is_default: false, theme_color: '#fb923c', azauth: 'https://pokeland.fr', own_azauth: 'https://pokeland.fr', site_url: 'https://pokeland.fr', news_url: 'https://pokeland.fr', map_url: '', discord_url: 'https://discord.gg/pokeland', has_own_site: true, allow_fallback_account: false, geoventure_features: false },
+      { id: 'elandor', name: 'Elandor Chronicles', is_default: false, theme_color: '#a78bfa', azauth: 'https://geoventure.fr', own_azauth: '', site_url: '', news_url: '', map_url: '', has_own_site: false, allow_fallback_account: true, geoventure_features: false },
+    ];
+    const cur = servers.find((s) => s.id === inst) || servers[0];
+    return { offline: false, config: {
+      dataDirectory: 'Nexus', game_version: '1.20.1', instance: cur.id, loader: { enable: true, type: 'forge', build: '1.20.1-47.4.23' },
+      maintenance: false, status: { ip: 'play.example', port: 25565 }, servers, ignored: [],
+      azauth: cur.azauth, own_azauth: cur.own_azauth, site_url: cur.site_url, news_url: cur.news_url, map_url: cur.map_url,
+      has_own_site: cur.has_own_site, allow_fallback_account: cur.allow_fallback_account, geoventure_features: cur.geoventure_features,
+      video_activate: cur.geoventure_features, video_url: 'dQw4w9WgXcQ', money: true, role: true,
+    } };
+  },
+  fetch_news: ({ siteUrl }) => siteUrl.includes('pokeland.fr')
+    ? [{ title: 'Tournoi Pokéland', link: 'https://pokeland.fr/news/1', summary: 'Actu Pokéland', image: null, timestamp: Date.now() }]
+    : [{ title: 'Actu Geoventure', link: 'https://geoventure.fr/news/1', summary: 'Actu Geo', image: null, timestamp: Date.now() }],
+`;
+
+test('instances : bascule auto vers le compte Pokéland, actualités et widgets isolés', async () => {
+  const mockSrc = `${MULTI_SERVERS_MOCK}
+    accounts: { active: 'geoventure.fr#1', accounts: [
+      { key: 'geoventure.fr#1', id: 1, username: 'GeoUser', skin_url: null, site_url: 'https://geoventure.fr/', role: null, active: true, needs_login: false },
+      { key: 'pokeland.fr#7', id: 7, username: 'PokeTrainer', skin_url: null, site_url: 'https://pokeland.fr/', role: null, active: false, needs_login: false },
+    ] },
+  `;
+  const { page, context, errors } = await open({ mockSrc });
+  assert.equal(await page.textContent('#server-name'), 'Geoventure');
+  assert.match(await page.textContent('#btn-instance-site'), /geoventure\.fr/);
+  assert.equal(await page.isVisible('#wonder-card'), true);
+
+  // Clic sur Pokéland : bascule auto sur PokeTrainer, actus Pokéland, modules Geoventure masqués.
+  await page.locator('#server-pills .server-pill[aria-label*="Pokéland"]').click();
+  await page.waitForFunction(() => document.getElementById('server-name').textContent === 'Pokéland');
+  await page.waitForFunction(() => document.getElementById('profile-name').textContent === 'PokeTrainer');
+  assert.match(await page.textContent('#btn-instance-site'), /pokeland\.fr/);
+  assert.equal(await page.textContent('#news-hero-title'), 'Tournoi Pokéland');
+  assert.equal(await page.isVisible('#wonder-card'), false);
+  assert.equal(await page.isVisible('#events-card'), false);
+  assert.equal(await page.isVisible('#video-card'), false);
+  assert.equal(await page.isDisabled('#btn-play'), false);
+
+  // Profil sur Pokéland : pas de Factions/Saison/GeoCoins Geoventure.
+  await page.click('.nav-btn[data-page="profile"]');
+  assert.equal(await page.evaluate(() => document.getElementById('profile-geo-col').classList.contains('hidden')), true);
+  assert.equal(await page.evaluate(() => document.getElementById('stat-money-wrap').classList.contains('hidden')), true);
+
+  // Clic sur Elandor (sans site propre) : pas de bouton geoventure.fr, pas d'actus Geoventure.
+  await page.click('.nav-btn[data-page="home"]');
+  await page.locator('#server-pills .server-pill[aria-label*="Elandor"]').click();
+  await page.waitForFunction(() => document.getElementById('server-name').textContent === 'Elandor Chronicles');
+  assert.equal(await page.isVisible('#btn-instance-site'), false);
+  assert.match(await page.textContent('#news-hero-title'), /Elandor Chronicles/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('instances : Pokéland sans compte pokeland.fr bloque le jeu et propose la connexion dédiée', async () => {
+  const { page, context, errors } = await open({ mockSrc: MULTI_SERVERS_MOCK });
+  await page.locator('#server-pills .server-pill[aria-label*="Pokéland"]').click();
+  await page.waitForFunction(() => document.getElementById('server-name').textContent === 'Pokéland');
+  await page.waitForSelector('#instance-account-banner:not(.hidden)');
+  assert.match(await page.textContent('#instance-account-text'), /pokeland\.fr/);
+  assert.equal(await page.isDisabled('#btn-play'), true);
+
+  await page.click('#btn-instance-login');
+  await page.waitForSelector('#login-screen:not(.hidden)');
+  assert.equal(await page.textContent('#login-site'), 'pokeland.fr');
+  assert.equal(await page.locator('#login-site-picker .site-chip').count(), 2);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// ---- Système social complet : Amis, Groupes & Messagerie --------------------------------
+test('social : amis multi-instances, demandes, rejoindre, groupe, lancement synchronisé et chat sûr', async () => {
+  const mockSrc = `${MULTI_SERVERS_MOCK}
+    accounts: { active: 'geoventure.fr#1', accounts: [
+      { key: 'geoventure.fr#1', id: 1, username: 'Testeur', skin_url: null, site_url: 'https://geoventure.fr/', role: null, active: true, needs_login: false },
+      { key: 'pokeland.fr#7', id: 7, username: 'TesteurPoke', skin_url: null, site_url: 'https://pokeland.fr/', role: null, active: false, needs_login: false },
+    ] },
+    social_heartbeat: () => {
+      window.__SOC__ = window.__SOC__ || {
+        me: { id: 1, username: 'Testeur', site_host: 'geoventure.fr', status: 'online', presence_mode: 'online', current_instance: 'geoventure' },
+        friends: [
+          { id: 2, username: 'BobPoke', site_host: 'pokeland.fr', status: 'in_game', current_instance: 'pokeland', current_channel: 'stable', custom_status: 'Chasse shiny', friendship_id: 10, unread_count: 1 },
+        ],
+        incoming_requests: [
+          { friendship_id: 20, profile: { id: 3, username: 'Clara', site_host: 'geoventure.fr', status: 'online' } },
+        ],
+        outgoing_requests: [],
+        blocked: [],
+        party: null,
+        party_invites: [],
+        unread_dm_total: 1,
+      };
+      return JSON.parse(JSON.stringify(window.__SOC__));
+    },
+    social_friend_action: ({ payload }) => {
+      if (payload.action === 'accept' && payload.friendship_id === 20) {
+        window.__SOC__.incoming_requests = [];
+        window.__SOC__.friends.push({ id: 3, username: 'Clara', site_host: 'geoventure.fr', status: 'online', current_instance: 'geoventure', friendship_id: 20, unread_count: 0 });
+      }
+      return { ok: true, snapshot: JSON.parse(JSON.stringify(window.__SOC__)) };
+    },
+    social_party_action: ({ payload }) => {
+      if (payload.action === 'create') {
+        window.__SOC__.party = {
+          id: 99, code: 'NX-7K4P', name: payload.name || 'Escouade', leader_id: 1, is_leader: true,
+          instance_slug: payload.instance_slug || 'pokeland', channel: 'stable', max_members: 8,
+          members: [{ id: 1, username: 'Testeur', site_host: 'geoventure.fr', status: 'online', is_leader: true }],
+          invited: [],
+        };
+      } else if (payload.action === 'launch') {
+        window.__SOC__.party.launch_nonce = 'nonce-abc';
+        window.__SOC__.party.launch_requested_at = new Date().toISOString();
+        return { ok: true, launch_nonce: 'nonce-abc', snapshot: JSON.parse(JSON.stringify(window.__SOC__)) };
+      }
+      return { ok: true, snapshot: JSON.parse(JSON.stringify(window.__SOC__)) };
+    },
+    social_messages_get: () => ({ messages: window.__MSGS__ || [] }),
+    social_messages_send: ({ payload }) => {
+      window.__MSGS__ = window.__MSGS__ || [];
+      const msg = { id: window.__MSGS__.length + 1, sender_id: 1, sender_name: 'Testeur', body: payload.body, created_at: new Date().toISOString() };
+      window.__MSGS__.push(msg);
+      return { ok: true, message: msg };
+    },
+  `;
+
+  const { page, context, errors } = await open({ mockSrc });
+
+  // Pastille sur la barre latérale : 1 demande + 1 DM non lu = 2.
+  await page.waitForSelector('#social-badge:not(.hidden)');
+  assert.equal(await page.textContent('#social-badge'), '2');
+
+  // Ouvrir la page Amis & Groupes.
+  await page.click('#btn-social-nav');
+  await page.waitForSelector('#page-social:not(.hidden)');
+  assert.match(await page.textContent('#social-friends-list'), /BobPoke/);
+  assert.match(await page.textContent('#social-friends-list'), /pokeland\.fr/);
+  assert.match(await page.textContent('#social-friends-list'), /En jeu · Pokéland/);
+
+  // Accepter la demande de Clara.
+  await page.locator('#social-incoming-list button:has-text("Accepter")').click();
+  await page.waitForFunction(() => document.getElementById('social-friends-list').textContent.includes('Clara'));
+
+  // Créer un groupe sur Pokéland et envoyer un message contenant du HTML (anti-XSS).
+  await page.fill('#party-create-name', 'Team Poké');
+  await page.selectOption('#party-create-instance', 'pokeland');
+  await page.click('#btn-party-create');
+  await page.waitForSelector('#social-active-party:not(.hidden)');
+  assert.match(await page.textContent('#party-code-btn'), /NX-7K4P/);
+
+  const xss = '<img src=x onerror="window.__XSS__=1">';
+  await page.fill('#social-chat-input', xss);
+  await page.click('#btn-chat-send');
+  await page.waitForFunction(() => document.getElementById('social-chat-messages').textContent.includes('<img src=x'));
+  assert.equal(await page.evaluate(() => Boolean(window.__XSS__)), false);
+
+  // Cliquer « Rejoindre » sur BobPoke (en jeu sur Pokéland) => bascule sur Pokéland + compte PokeTrainer + lance !
+  await page.locator('#social-friends-list .social-item', { hasText: 'BobPoke' }).locator('button:has-text("Rejoindre")').click();
+  await page.waitForFunction(() => window.__CALLS__.some((c) => c.cmd === 'launch_instance'));
+  const [launch] = await calls(page, 'launch_instance');
+  assert.equal(launch.req.instance, 'pokeland');
+  assert.equal(launch.req.username, 'TesteurPoke');
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('social : bannière de lancement de groupe synchronisé, rejoindre par code et blocage', async () => {
+  const mockSrc = `${MULTI_SERVERS_MOCK}
+    accounts: { active: 'geoventure.fr#1', accounts: [
+      { key: 'geoventure.fr#1', id: 1, username: 'Membre', skin_url: null, site_url: 'https://geoventure.fr/', role: null, active: true, needs_login: false },
+      { key: 'pokeland.fr#7', id: 7, username: 'MembrePoke', skin_url: null, site_url: 'https://pokeland.fr/', role: null, active: false, needs_login: false },
+    ] },
+    social_heartbeat: () => {
+      window.__SOC2__ = window.__SOC2__ || {
+        me: { id: 1, username: 'Membre', site_host: 'geoventure.fr', status: 'online', presence_mode: 'online', current_instance: 'geoventure' },
+        friends: [],
+        incoming_requests: [],
+        outgoing_requests: [],
+        blocked: [{ id: 88, username: 'Troll99', site_host: 'geoventure.fr', skin_url: null }],
+        party: {
+          id: 55, code: 'NX-9999', name: 'Raid Poké', leader_id: 2, is_leader: false,
+          instance_slug: 'pokeland', channel: 'stable', max_members: 8,
+          launch_nonce: 'go-now-1', launch_requested_at: new Date().toISOString(),
+          members: [
+            { id: 2, username: 'Chef', site_host: 'pokeland.fr', status: 'online', is_leader: true },
+            { id: 1, username: 'Membre', site_host: 'geoventure.fr', status: 'online', is_leader: false },
+          ],
+          invited: [],
+        },
+        party_invites: [],
+        unread_dm_total: 0,
+      };
+      return JSON.parse(JSON.stringify(window.__SOC2__));
+    },
+    social_friend_action: ({ payload }) => {
+      if (payload.action === 'unblock' && payload.target_id === 88) {
+        window.__SOC2__.blocked = [];
+      }
+      return { ok: true, snapshot: JSON.parse(JSON.stringify(window.__SOC2__)) };
+    },
+  `;
+
+  const { page, context, errors } = await open({ mockSrc });
+
+  // La bannière globale de lancement du groupe apparaît immédiatement sur l'accueil.
+  await page.waitForSelector('#party-launch-banner:not(.hidden)');
+  assert.match(await page.textContent('#party-launch-text'), /Raid Poké/);
+  assert.match(await page.textContent('#party-launch-text'), /Pokéland/);
+
+  // Débloquer un utilisateur depuis la page Amis & Groupes.
+  await page.click('#btn-social-nav');
+  await page.waitForSelector('#social-blocked-card:not(.hidden)');
+  assert.match(await page.textContent('#social-blocked-list'), /Troll99/);
+  await page.locator('#social-blocked-list button:has-text("Débloquer")').click();
+  await page.waitForSelector('#social-blocked-card', { state: 'hidden' });
+
+  // Accepter le lancement synchronisé du groupe => bascule Pokéland + compte Pokéland + lance !
+  await page.click('#btn-party-launch-accept');
+  await page.waitForFunction(() => window.__CALLS__.some((c) => c.cmd === 'launch_instance'));
+  const [launch] = await calls(page, 'launch_instance');
+  assert.equal(launch.req.instance, 'pokeland');
+  assert.equal(launch.req.username, 'MembrePoke');
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// ---- Amis : pannes, mises à jour pendant l'usage, compte principal -------------------------
+const SOCIAL_MOCK = `${MULTI_SERVERS_MOCK}
+    social_heartbeat: () => {
+      if (window.__DOWN__) throw new Error('Le site ne répond pas.');
+      if (window.__OFF__) return { unsupported: true, disabled: true };
+      window.__S__ = window.__S__ || {
+        me: { id: 1, username: 'Testeur', site_host: 'geoventure.fr' },
+        friends: [
+          { id: 2, username: 'Un_Pseudo_Bien_Long', site_host: 'geoventure.fr', status: 'in_game', current_instance: 'pokeland', current_channel: 'stable', unread_count: 0 },
+          { id: 3, username: 'Clara', site_host: 'geoventure.fr', status: 'online', current_instance: 'geoventure', custom_status: 'pause', unread_count: 0 },
+        ],
+        incoming_requests: [], outgoing_requests: [], blocked: [], party: null, party_invites: [], unread_dm_total: 0,
+      };
+      return JSON.parse(JSON.stringify(window.__S__));
+    },
+    social_party_action: ({ payload }) => {
+      if (payload.action === 'create') window.__S__.party = { id: 9, code: 'NX-ABCDEFGHIJ', name: 'Raid', is_leader: true, instance_slug: payload.instance_slug, channel: payload.channel, max_members: 8, members: [{ id: 1, username: 'Testeur', status: 'online', is_leader: true }, { id: 3, username: 'Clara', status: 'online' }], invited: [] };
+      return { ok: true, snapshot: JSON.parse(JSON.stringify(window.__S__)) };
+    },
+    social_messages_get: ({ payload }) => ({ messages: (window.__M__ || []).filter((m) => m.id > (payload.after_id || 0)) }),
+`;
+const beat = (page) => page.evaluate(() => document.getElementById('btn-social-refresh').click());
+
+test('amis : une panne n’est pas une liste vide, service coupé expliqué', async () => {
+  const { page, context, errors } = await open({ mockSrc: SOCIAL_MOCK });
+  await page.evaluate(() => { window.__DOWN__ = true; });
+  await page.click('#btn-social-nav');
+  await page.waitForSelector('#social-unavailable:not(.hidden)');
+  assert.match(await page.textContent('#social-friends-list'), /Clara/, 'la dernière liste connue reste affichée');
+  await page.evaluate(() => { window.__DOWN__ = false; });
+  await page.click('#btn-social-retry');
+  await page.waitForSelector('#social-unavailable', { state: 'hidden' });
+  await page.evaluate(() => { window.__OFF__ = true; });
+  await beat(page);
+  await page.waitForSelector('#social-grid', { state: 'hidden' });
+  assert.match(await page.textContent('#social-unavailable-text'), /désactivés/);
+  assert.equal(await page.isVisible('#btn-social-retry'), false);
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const down = await open({ mockSrc: `social_heartbeat: () => { throw new Error('x'); }` });
+  await down.page.click('#btn-social-nav');
+  await down.page.waitForFunction(() => /indisponible/.test(document.getElementById('social-friends-list').textContent));
+  assert.doesNotMatch(await down.page.textContent('#social-friends-list'), /Aucun ami/);
+  await down.context.close();
+});
+
+test('amis : le choix du serveur, le focus et le chat survivent aux mises à jour', async () => {
+  const { page, context, errors } = await open({ mockSrc: SOCIAL_MOCK });
+  await page.click('#btn-social-nav');
+  await page.waitForFunction(() => document.getElementById('social-friends-list').textContent.includes('Clara'));
+
+  // Serveur choisi pour créer un groupe.
+  await page.selectOption('#party-create-instance', 'pokeland');
+  await beat(page);
+  await page.waitForTimeout(150);
+  assert.equal(await page.inputValue('#party-create-instance'), 'pokeland');
+
+  // Focus clavier gardé même quand la liste change.
+  await page.focus('[data-fk="dm3"]');
+  await page.evaluate(() => { window.__S__.friends[0].status = 'offline'; document.getElementById('btn-social-refresh').click(); });
+  await page.waitForFunction(() => document.getElementById('social-friends-list').textContent.includes('Hors ligne'));
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.fk), 'dm3');
+
+  // Discussion : un nouveau message ne ramène pas en bas quand on relit.
+  await page.evaluate(() => { window.__M__ = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, sender_id: 3, sender_name: 'Clara', body: `message ${i + 1}`, created_at: new Date().toISOString() })); });
+  await page.click('[data-fk="dm3"]');
+  await page.waitForFunction(() => document.querySelectorAll('.chat-msg').length === 40);
+  const box = '#social-chat-messages';
+  assert.ok(await page.$eval(box, (b) => b.scrollHeight - b.scrollTop - b.clientHeight < 5), 'ouverture en bas');
+  await page.$eval(box, (b) => { b.scrollTop = 0; });
+  await page.evaluate(() => { window.__M__.push({ id: 41, sender_id: 3, sender_name: 'Clara', body: 'nouveau', created_at: new Date().toISOString() }); });
+  await beat(page);
+  await page.waitForFunction(() => document.querySelectorAll('.chat-msg').length === 41);
+  assert.equal(await page.$eval(box, (b) => b.scrollTop), 0);
+  assert.equal((await calls(page, 'social_messages_get')).at(-1).payload.after_id, 40);
+
+  // Signalement en deux clics.
+  await page.locator('.chat-report').first().click();
+  assert.equal((await calls(page, 'social_message_report')).length, 0);
+  await page.locator('.chat-report').first().click();
+  await page.waitForFunction(() => window.__CALLS__.some((c) => c.cmd === 'social_message_report'));
+  assert.equal((await calls(page, 'social_message_report'))[0].messageId, 1);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('amis : ils restent ceux du compte principal quand on joue ailleurs', async () => {
+  const { page, context, errors } = await open({ mockSrc: `${SOCIAL_MOCK}
+    accounts: { active: 'geoventure.fr#1', accounts: [
+      { key: 'geoventure.fr#1', id: 1, username: 'Testeur', skin_url: null, site_url: 'https://geoventure.fr/', role: null, active: true, needs_login: false },
+      { key: 'pokeland.fr#7', id: 7, username: 'TesteurPoke', skin_url: null, site_url: 'https://pokeland.fr/', role: null, active: false, needs_login: false },
+    ] },` });
+  await page.locator('.server-pill[aria-label^="Pokéland"]').click();
+  await page.waitForFunction(() => window.__CALLS__.some((c) => c.cmd === 'azuriom_switch_account'));
+  await page.click('#btn-social-nav');
+  await page.waitForFunction(() => document.getElementById('social-friends-list').textContent.includes('Clara'));
+  await page.waitForTimeout(150);
+  const last = (await calls(page, 'social_heartbeat')).at(-1);
+  assert.equal(last.account, 'geoventure.fr#1');
+  assert.equal(last.payload.current_instance, 'pokeland');
+  assert.match(await page.textContent('#social-me-info'), /^Testeur · geoventure\.fr$/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('amis : homonymes à choisir, pseudos lisibles, aucun emoji', async () => {
+  const { page, context, errors } = await open({ mockSrc: `${SOCIAL_MOCK}
+    social_friend_action: ({ payload }) => (payload.username
+      ? { error: 'Plusieurs joueurs portent ce pseudo.', choices: [{ id: 20, username: 'Peter', site_host: 'geoventure.fr' }, { id: 21, username: 'Peter', site_host: 'pokeland.fr' }] }
+      : { ok: true, accepted: false }),` });
+  await page.click('#btn-social-nav');
+  await page.waitForFunction(() => document.getElementById('social-friends-list').textContent.includes('Clara'));
+  await page.fill('#social-search-input', 'Peter');
+  await page.click('#btn-social-add');
+  await page.waitForFunction(() => document.querySelectorAll('#social-search-results .social-item').length === 2);
+  await page.locator('#social-search-results .social-item', { hasText: 'pokeland.fr' }).locator('button').click();
+  await page.waitForFunction(() => window.__CALLS__.some((c) => c.cmd === 'social_friend_action' && c.args.payload.target_id === 21));
+
+  await page.fill('#party-create-name', 'Raid');
+  await page.click('#btn-party-create');
+  await page.waitForSelector('#social-active-party:not(.hidden)');
+  await page.click('[data-fk="me2"]');
+  await page.waitForSelector('.social-more');
+  if (process.env.SHOTS) await page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); });
+  for (const width of [960, 1200, 1600]) {
+    await page.setViewportSize({ width, height: 860 });
+    const cut = await page.evaluate(() => [...document.querySelectorAll('#social-friends-list strong')].filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent));
+    assert.deepEqual(cut, [], `pseudo coupé à ${width} px`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `débordement à ${width} px`);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/amis-${width}.png` });
+  }
+  const emojis = await page.evaluate(() => (document.body.textContent.match(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\u2139]/gu) || []));
+  assert.deepEqual(emojis, []);
+  assert.deepEqual(errors, []);
+  await context.close();
 });

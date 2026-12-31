@@ -32,7 +32,7 @@
   };
   const settings = Object.assign({
     instance: 'geoventure', channel: 'stable', profile: null, ramMin: null, ramMax: null, jvmArgs: null,
-    javaPath: '', resolution: 'auto', afterLaunch: 'keep', joinServer: true, reduceMotion: false, optionalMods: {}, lightGame: false, discordRpc: true, closeToTray: false, language: null, telemetry: null, desktopNotifs: true,
+    javaPath: '', resolution: 'auto', afterLaunch: 'keep', joinServer: true, reduceMotion: false, optionalMods: {}, lightGame: false, discordRpc: true, closeToTray: false, language: null, telemetry: null, desktopNotifs: true, presenceMode: 'online', customStatus: '',
   }, store.get('nexus_rust_settings', {}));
   const saveSettings = () => store.set('nexus_rust_settings', settings);
   // Dossier de jeu de l'instance choisie (arguments communs des commandes Rust).
@@ -45,6 +45,7 @@
     config: null, offline: false, account: null, accounts: { accounts: [], active: null }, addingAccount: false, loginSite: null, system: null, plans: {},
     launching: false, gameRunning: false, gameStartedAt: null,
     servers: DEFAULT_SERVERS.slice(), statuses: [], achievements: [], news: [], heroIndex: 0, page: 'home',
+    social: null, socialKey: null, socialError: '', socialClock: 0, socialUnsupported: false, socialFilter: 'all', chatChannel: 'party', chatPeerId: null, chatMessages: [], seenLaunchNonce: null,
   };
 
   // ===========================================================================
@@ -201,6 +202,7 @@
       } else if (!show) p.classList.add('hidden');
     });
     $('content').scrollTop = 0;
+    if (page === 'social') loadSocialPage();
     if (page === 'profile') loadProfile();
     if (page === 'settings') { showTab(tab || 'game'); renderSettings(); }
     if (page === 'console') $('log-output').scrollTop = $('log-output').scrollHeight;
@@ -218,9 +220,128 @@
   document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
   // ===========================================================================
-  // Serveurs, canaux, grades
+  // Serveurs, canaux, grades, séparation par instance
   // ===========================================================================
   const currentServer = () => state.servers.find((s) => s.id === settings.instance) || state.servers[0];
+  const serverById = (id) => state.servers.find((s) => s.id === id) || null;
+  const serverLabel = (id) => (serverById(id)?.name) || id || 'Nexus';
+  const ensureSlash = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return /\/$/.test(s) ? s : `${s}/`;
+  };
+  function isGeoFeatures(srv = currentServer(), cfg = state.config) {
+    if (srv && srv.geoventure_features !== undefined && srv.geoventure_features !== null) return !!srv.geoventure_features;
+    if (cfg && cfg.geoventure_features !== undefined && cfg.geoventure_features !== null) return !!cfg.geoventure_features;
+    return !srv || srv.id === 'geoventure' || !!srv.is_default;
+  }
+  function instanceAuthUrl(srv = currentServer()) {
+    const cfg = state.config || {};
+    const raw = (srv && (srv.own_azauth || srv.azauth)) || cfg.azauth || 'https://geoventure.fr/';
+    return ensureSlash(raw);
+  }
+  function instanceSiteUrl(srv = currentServer()) {
+    const cfg = state.config || {};
+    if (srv && srv.site_url !== undefined && srv.site_url !== null) return ensureSlash(srv.site_url);
+    if (srv && srv.own_azauth) return ensureSlash(srv.own_azauth);
+    if (cfg.site_url !== undefined && cfg.site_url !== null && (!srv || cfg.instance === srv.id || !cfg.instance)) return ensureSlash(cfg.site_url);
+    if (!srv || srv.id === 'geoventure' || srv.is_default) return instanceAuthUrl(srv);
+    return '';
+  }
+  function instanceNewsUrl(srv = currentServer()) {
+    const cfg = state.config || {};
+    if (srv && srv.news_url !== undefined && srv.news_url !== null) return ensureSlash(srv.news_url);
+    if (cfg.news_url !== undefined && cfg.news_url !== null && (!srv || cfg.instance === srv.id || !cfg.instance)) return ensureSlash(cfg.news_url);
+    return instanceSiteUrl(srv);
+  }
+  function instanceAllowsFallback(srv = currentServer()) {
+    if (srv && srv.allow_fallback_account !== undefined && srv.allow_fallback_account !== null) return !!srv.allow_fallback_account;
+    if (state.config && state.config.allow_fallback_account !== undefined && state.config.allow_fallback_account !== null) return !!state.config.allow_fallback_account;
+    return true;
+  }
+  function instanceNeedsOwnAccount(srv = currentServer()) {
+    if (!srv) return false;
+    const own = ensureSlash(srv.own_azauth || (srv.has_own_site ? srv.azauth : ''));
+    if (!own) return false;
+    const targetHost = siteHost(own);
+    const activeHost = state.account ? siteHost(state.account.site_url) : '';
+    return !!targetHost && activeHost !== targetHost;
+  }
+  function renderInstanceSitePills() {
+    const srv = currentServer() || {};
+    const site = safeHttps(instanceSiteUrl(srv));
+    const btn = $('btn-instance-site');
+    if (btn) {
+      if (site) {
+        setIconText(btn, 'globe-alt', siteHost(site));
+        btn.onclick = () => openUrl(site);
+        btn.classList.remove('hidden');
+      } else {
+        btn.classList.add('hidden');
+      }
+    }
+    const accBadge = $('account-site-badge');
+    if (accBadge) {
+      const hasMultiSite = availableAuthSites().length > 1 || new Set(state.accounts.accounts.map((a) => siteHost(a.site_url))).size > 1;
+      if (state.account && hasMultiSite) {
+        accBadge.textContent = `Compte : ${siteHost(state.account.site_url)}`;
+        accBadge.classList.remove('hidden');
+      } else {
+        accBadge.classList.add('hidden');
+      }
+    }
+    renderInstanceAccountBanner();
+  }
+  function renderInstanceAccountBanner() {
+    const banner = $('instance-account-banner');
+    if (!banner) return;
+    const srv = currentServer() || {};
+    if (!state.account || !instanceNeedsOwnAccount(srv)) {
+      banner.classList.add('hidden');
+      return;
+    }
+    const targetUrl = instanceAuthUrl(srv);
+    const targetHost = siteHost(targetUrl);
+    const activeHost = siteHost(state.account.site_url);
+    const strict = !instanceAllowsFallback(srv);
+    banner.classList.toggle('warn', strict);
+    setIconText($('instance-account-text'), strict ? 'shield-check' : 'information-circle', strict
+      ? `${srv.name} requiert un compte ${targetHost} (compte actif : ${state.account.username} sur ${activeHost}).`
+      : `Vous utilisez votre compte ${activeHost}. Connectez votre compte ${srv.name} (${targetHost}) si vous en possédez un.`);
+    $('btn-instance-login').textContent = `Se connecter sur ${targetHost}`;
+    $('btn-instance-login').onclick = () => showLogin(null, targetUrl);
+    banner.classList.remove('hidden');
+  }
+  async function syncAccountForInstance(silent = false) {
+    if (!state.account || state.launching || state.gameRunning) {
+      renderInstanceSitePills();
+      return;
+    }
+    const srv = currentServer();
+    if (!srv) return;
+    const targetUrl = instanceAuthUrl(srv);
+    const targetHost = siteHost(targetUrl);
+    if (!targetHost || siteHost(state.account.site_url) === targetHost) {
+      renderInstanceSitePills();
+      return;
+    }
+    const match = state.accounts.accounts.find((a) => !a.needs_login && siteHost(a.site_url) === targetHost);
+    if (match) {
+      try {
+        const res = await invoke('azuriom_switch_account', { key: match.key });
+        applyAccountList(res.accounts);
+        if (!res.reconnect_required && res.account) {
+          renderAccount(res.account);
+          if (!silent) toast(`Compte ${srv.name} activé : ${res.account.username} (${targetHost})`);
+          socialHeartbeat();
+        }
+      } catch (err) {
+        uiLog('warn', `Bascule auto du compte impossible : ${errMsg(err)}`);
+      }
+    }
+    renderInstanceSitePills();
+    updatePlayButton();
+  }
   const roleName = () => (state.account && state.account.role && state.account.role.name) || '';
   function roleIn(list) {
     if (!Array.isArray(list) || list.length === 0) return true;
@@ -304,6 +425,7 @@
     $('server-logo').src = logo || 'assets/img/icon.png';
     $('server-img').src = artFor(srv.id, 'bg');
     renderBackground();
+    renderInstanceSitePills();
   }
 
   function renderChannel() {
@@ -329,13 +451,25 @@
     loadConfig();
   }));
 
-  function selectInstance(id) {
-    if (state.launching || state.gameRunning || id === settings.instance) return;
+  async function selectInstance(id, opts = {}) {
+    if (state.launching || state.gameRunning || (id === settings.instance && !opts.force)) return;
     settings.instance = id;
+    if (opts.channel && ['stable', 'test'].includes(opts.channel)) settings.channel = opts.channel;
     saveSettings();
     renderServers();
     renderStatus();
-    loadConfig().then(() => { loadNotifications(); loadLauncherContent(); loadAffluence(); renderVideo(); loadWonder(); updatePresence('launcher'); });
+    await loadConfig();
+    await syncAccountForInstance(!!opts.silent);
+    loadNews();
+    loadNotifications();
+    loadLauncherContent();
+    loadAffluence();
+    renderVideo();
+    loadWonder();
+    loadGameEvents();
+    updatePresence('launcher');
+    socialHeartbeat();
+    if (state.page === 'profile') loadProfile();
   }
 
   // ===========================================================================
@@ -433,6 +567,10 @@
     if (!state.account) return 'Connectez-vous pour jouer.';
     if (!cfg) return 'Configuration du serveur indisponible : réessayez dans un instant.';
     if (cfg.maintenance) return 'Serveur en maintenance.';
+    const srv = currentServer();
+    if (srv && !instanceAllowsFallback(srv) && instanceNeedsOwnAccount(srv)) {
+      return `Connectez-vous avec un compte ${siteHost(instanceAuthUrl(srv))} pour jouer sur ${srv.name}.`;
+    }
     if (cfg.email_verified && !state.account.email_verified) return 'Vérifiez votre adresse e-mail sur le site pour jouer.';
     if (cfg.whitelist_activate) {
       const names = (cfg.whitelist || []).map((n) => String(n).toLowerCase());
@@ -512,6 +650,13 @@
 
   let gameEvents = [];
   async function loadGameEvents() {
+    const card = $('events-card');
+    if (!isGeoFeatures()) {
+      gameEvents = [];
+      if (card) card.classList.add('hidden');
+      return;
+    }
+    if (card) card.classList.remove('hidden');
     try {
       const list = await invoke('panel_get', { endpoint: 'utils/game-events', instance: null, channel: 'stable' });
       gameEvents = Array.isArray(list) ? list : [];
@@ -550,11 +695,16 @@
   // ===========================================================================
   let heroTimer = null;
   async function loadNews() {
-    try {
-      state.news = await invoke('fetch_news', { siteUrl: siteUrl() });
-    } catch (err) {
+    const newsBase = instanceNewsUrl();
+    if (!newsBase) {
       state.news = [];
-      uiLog('warn', `Actualité indisponible : ${errMsg(err)}`);
+    } else {
+      try {
+        state.news = await invoke('fetch_news', { siteUrl: newsBase });
+      } catch (err) {
+        state.news = [];
+        uiLog('warn', `Actualité indisponible : ${errMsg(err)}`);
+      }
     }
     state.heroIndex = 0;
     renderHero(true);
@@ -581,8 +731,9 @@
     const bg = $('news-hero-bg');
     const apply = () => {
       if (!item) {
-        $('news-hero-title').textContent = 'Aucune actualité pour le moment';
-        $('news-hero-desc').textContent = 'Suivez les nouveautés du serveur ici.';
+        const srv = currentServer() || {};
+        $('news-hero-title').textContent = srv.name ? `Bienvenue sur ${srv.name}` : 'Aucune actualité pour le moment';
+        $('news-hero-desc').textContent = srv.description || 'Suivez les nouveautés du serveur ici.';
         $('news-hero-meta').textContent = '';
         bg.style.backgroundImage = cssUrl(artFor(settings.instance, 'bg'));
       } else {
@@ -638,11 +789,19 @@
   async function loadLauncherContent() {
     let data = null;
     try { data = await invoke('panel_get', { endpoint: 'utils/launcher-content', instance: settings.instance, channel: 'stable' }); } catch (_) {}
+    const srv = currentServer() || {};
     const shortcuts = $('shortcuts');
     shortcuts.replaceChildren();
     const sc = (data && Array.isArray(data.shortcuts) ? data.shortcuts : []).slice().sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    const mapUrl = state.config && safeHttps(state.config.map_url);
-    if (mapUrl && !sc.some((s) => /carte|map/i.test(String(s.title)) || safeHttps(s.url) === mapUrl)) sc.push({ title: 'Carte', icon: '\u{1F5FA}', url: mapUrl });
+    const pushShortcutIfMissing = (title, icon, rawUrl, re) => {
+      const u = safeHttps(rawUrl);
+      if (u && !sc.some((s) => (re && re.test(String(s.title))) || safeHttps(s.url) === u)) {
+        sc.push({ title, icon, url: u });
+      }
+    };
+    if (srv.site_url || srv.own_azauth) pushShortcutIfMissing('Site web', '🌐', instanceSiteUrl(srv), /site/i);
+    pushShortcutIfMissing('Discord', '💬', srv.discord_url, /discord/i);
+    pushShortcutIfMissing('Carte', '🗺️', srv.map_url || (isGeoFeatures(srv) && state.config && state.config.map_url), /carte|map/i);
     for (const s of sc) {
       const url = safeHttps(s.url);
       if (!url) continue;
@@ -669,13 +828,51 @@
   }
 
   // ===========================================================================
-  // Compte Azuriom (connexion via le site)
+  // Compte Azuriom (connexion via le site de l'instance)
   // ===========================================================================
   function siteUrl() {
-    const cfg = state.config || {};
-    const srv = currentServer() || {};
-    const raw = srv.azauth || cfg.azauth || 'https://geoventure.fr/';
-    return /\/$/.test(raw) ? raw : `${raw}/`;
+    return instanceAuthUrl();
+  }
+  function activeLoginSite() {
+    return ensureSlash(state.loginSite || siteUrl());
+  }
+  function availableAuthSites() {
+    const seen = new Map();
+    for (const srv of state.servers) {
+      const url = ensureSlash(srv.own_azauth || srv.site_url || srv.azauth);
+      const host = siteHost(url);
+      if (host && !seen.has(host)) seen.set(host, { url, host, label: srv.name || host });
+    }
+    const extraSites = (state.config && Array.isArray(state.config.azuriom_sites)) ? state.config.azuriom_sites : [];
+    for (const az of extraSites) {
+      const url = ensureSlash(az && az.url);
+      const host = siteHost(url);
+      if (host && !seen.has(host)) seen.set(host, { url, host, label: host });
+    }
+    return [...seen.values()];
+  }
+  function renderLoginSitePicker() {
+    const picker = $('login-site-picker');
+    if (!picker) return;
+    const sites = availableAuthSites();
+    if (sites.length < 2) {
+      picker.classList.add('hidden');
+      picker.replaceChildren();
+      return;
+    }
+    const curHost = siteHost(activeLoginSite());
+    picker.replaceChildren(...sites.map((s) => el('button', {
+      type: 'button',
+      class: `site-chip${s.host === curHost ? ' active' : ''}`,
+      role: 'radio',
+      'aria-checked': String(s.host === curHost),
+      text: `${s.label} (${s.host})`,
+      onclick: () => {
+        state.loginSite = s.url;
+        updateLoginSite();
+      },
+    })));
+    picker.classList.remove('hidden');
   }
 
   const AUTH_REASONS = {
@@ -706,7 +903,7 @@
       const cfg = state.config || {};
       $('az-role').classList.toggle('hidden', cfg.role === false);
       $('profile-role').classList.toggle('hidden', cfg.role === false);
-      $('stat-money-wrap').classList.toggle('hidden', cfg.money === false || !Number.isFinite(Number(account.money)));
+      $('stat-money-wrap').classList.toggle('hidden', !isGeoFeatures() || cfg.money === false || !Number.isFinite(Number(account.money)));
       $('stat-money').textContent = fmtNum(Math.floor(Number(account.money) || 0));
       $('profile-role').textContent = account.role ? account.role.name : 'Joueur';
       $('az-status').textContent = '';
@@ -717,6 +914,7 @@
     const channel = settings.channel;
     renderChannel();
     renderBackground();
+    renderInstanceSitePills();
     updatePlayButton();
     // Canal Test refusé à ce compte : la configuration affichée est encore celle de Test.
     if (settings.channel !== channel) loadConfig();
@@ -748,7 +946,7 @@
     btn.textContent = 'Connexion…';
     try {
       const res = await invoke('azuriom_login', {
-        siteUrl: state.loginSite || siteUrl(), email: $('az-email').value.trim(), password: $('az-password').value, code2fa: $('az-2fa').value.trim() || null,
+        siteUrl: activeLoginSite(), email: $('az-email').value.trim(), password: $('az-password').value, code2fa: $('az-2fa').value.trim() || null,
       });
       if (res.outcome === 'requires2fa') {
         $('az-2fa-wrap').classList.remove('hidden');
@@ -764,6 +962,7 @@
         renderAccount(res.account);
         toast(`Bienvenue, ${res.account.username} !`);
         loadConfig();
+        socialHeartbeat();
       } else {
         status.textContent = AUTH_REASONS[res.reason] || res.message || 'Connexion refusée.';
         shakeLogin();
@@ -777,8 +976,8 @@
     }
   });
   function shakeLogin() { const c = $('az-login-form'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
-  $('link-register').addEventListener('click', () => openUrl(`${siteUrl()}user/register`));
-  $('link-forgot').addEventListener('click', () => openUrl(`${siteUrl()}user/password/reset`));
+  $('link-register').addEventListener('click', () => openUrl(`${activeLoginSite()}user/register`));
+  $('link-forgot').addEventListener('click', () => openUrl(`${activeLoginSite()}user/password/reset`));
   // Déconnecte le compte ACTIF seulement. Les autres restent : aucun n'est activé d'office,
   // l'écran de connexion propose la liste.
   $('btn-logout').addEventListener('click', async () => {
@@ -792,19 +991,23 @@
 
   // ---- Plusieurs comptes -------------------------------------------------------------------
   const MAX_ACCOUNTS = 10; // même plafond que le backend (accounts.rs)
-  const siteHost = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-  function updateLoginSite() { $('login-site').textContent = siteHost(state.loginSite || siteUrl()); }
+  const siteHost = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/\/$/, '').toLowerCase();
+  function updateLoginSite() {
+    $('login-site').textContent = siteHost(activeLoginSite());
+    renderLoginSitePicker();
+  }
 
   function applyAccountList(list) {
     state.accounts = list && Array.isArray(list.accounts) ? list : { accounts: [], active: null };
     renderAccountList();
     renderLoginAccounts();
+    renderInstanceSitePills();
     $('btn-add-account').title = state.accounts.accounts.length >= MAX_ACCOUNTS ? `Limite de ${MAX_ACCOUNTS} comptes atteinte : retirez-en un avant d’en ajouter.` : '';
   }
   async function refreshAccounts() { applyAccountList(await invoke('azuriom_list_accounts').catch(() => null)); }
 
   function accountRow(acc, manage) {
-    const several = new Set(state.accounts.accounts.map((a) => siteHost(a.site_url))).size > 1;
+    const several = new Set(state.accounts.accounts.map((a) => siteHost(a.site_url))).size > 1 || availableAuthSites().length > 1;
     const img = el('img', { class: 'account-avatar', alt: '', src: safeHttps(acc.skin_url) || 'assets/img/icon.png' });
     img.onerror = () => { img.src = 'assets/img/icon.png'; };
     const info = el('div', { class: 'account-info' }, [el('strong', { text: acc.username }), several ? el('span', { class: 'muted small', text: siteHost(acc.site_url) }) : null]);
@@ -836,9 +1039,9 @@
   }
 
   // Ouvre l'écran de connexion (compte à ajouter, ou à reconnecter si `acc` est donné).
-  function showLogin(acc) {
+  function showLogin(acc, explicitSiteUrl = null) {
     state.addingAccount = true;
-    state.loginSite = acc ? acc.site_url : null;
+    state.loginSite = explicitSiteUrl || (acc ? acc.site_url : null);
     $('az-email').value = acc ? acc.username : '';
     $('az-password').value = '';
     $('az-2fa').value = '';
@@ -879,6 +1082,7 @@
       renderAccount(res.account);
       toast(`Compte actif : ${res.account.username}`);
       loadConfig();
+      socialHeartbeat();
     } catch (err) { toast(errMsg(err)); }
   }
 
@@ -1044,6 +1248,7 @@
       state.gameRunning = true;
       state.presenceStart = Date.now();
       updatePresence('game');
+      socialHeartbeat({ activity_state: 'in_game' });
       track('game_launch', { prepare_s: Math.round((Date.now() - launchStartedAt) / 1000) });
       setIconText($('dock-phase'), 'play-circle', 'Ouverture du jeu… (le chargement des mods peut prendre une minute)');
       $('dock-pct').textContent = '';
@@ -1087,6 +1292,7 @@
     state.gameRunning = false;
     state.presenceStart = Date.now();
     updatePresence('launcher');
+    socialHeartbeat({ activity_state: 'launcher' });
     updatePlayButton();
     if (state.gameStartedAt) {
       const minutes = Math.round((Date.now() - state.gameStartedAt) / 60000);
@@ -1240,9 +1446,13 @@
   async function loadProfile() {
     await loadAchievements();
     renderAchievements();
-    loadLeaderboard(); loadSeason(); loadFactions();
+    const showGeo = isGeoFeatures();
+    const geoCol = $('profile-geo-col');
+    if (geoCol) geoCol.classList.toggle('hidden', !showGeo);
     clearInterval(leaderboardTimer);
-    leaderboardTimer = setInterval(() => { if (state.page === 'profile') loadLeaderboard(); else clearInterval(leaderboardTimer); }, 30000);
+    if (!showGeo) return;
+    loadLeaderboard(); loadSeason(); loadFactions();
+    leaderboardTimer = setInterval(() => { if (state.page === 'profile' && isGeoFeatures()) loadLeaderboard(); else clearInterval(leaderboardTimer); }, 30000);
   }
   async function loadLeaderboard() {
     const box = $('leaderboard');
@@ -1636,6 +1846,7 @@
   // ===========================================================================
   async function loadWonder() {
     const card = $('wonder-card');
+    if (!isGeoFeatures()) { card.classList.add('hidden'); return; }
     let data = null;
     try { data = await invoke('panel_get', { endpoint: 'utils/wonder', instance: settings.instance, channel: settings.channel }); } catch (_) {}
     const w = data && (data.current || (Array.isArray(data.past) && data.past[0]));
@@ -1732,7 +1943,7 @@
     const c = state.config || {};
     const id = String(c.video_url || '');
     const card = $('video-card');
-    if (!c.video_activate || !/^[A-Za-z0-9_-]{11}$/.test(id)) { card.classList.add('hidden'); return; }
+    if (!isGeoFeatures() || !c.video_activate || !/^[A-Za-z0-9_-]{11}$/.test(id)) { card.classList.add('hidden'); return; }
     card.classList.remove('hidden');
     const thumb = $('video-thumb');
     thumb.replaceChildren(el('img', { src: `https://img.youtube.com/vi/${id}/hqdefault.jpg`, alt: '' }), el('span', { class: 'video-play', 'aria-hidden': 'true', text: '▶' }));
@@ -1887,6 +2098,677 @@
   $('whatsnew-close').addEventListener('click', () => $('whatsnew-overlay').classList.add('hidden'));
 
   // ===========================================================================
+  // Amis, présence, groupes et messagerie
+  // ===========================================================================
+  let socialSearchTimer = null;
+  let socialSearchSeq = 0;
+  let socialChatTimer = null;
+  let lastSocialAlertKey = '';
+  let socialMenuId = null; // ami dont les actions secondaires sont dépliées
+  let chatShown = ''; // discussion affichée : « party:12 » ou « dm:5 »
+
+  const STATUS_TEXT = {
+    in_game: 'En jeu',
+    online: 'Dans le launcher',
+    dnd: 'Ne pas déranger',
+    offline: 'Hors ligne',
+  };
+
+  /**
+   * Compte qui porte les amis : celui du site du serveur principal, même si l'on joue ailleurs avec un autre compte.
+   * Sans compte sur ce site, le compte actif.
+   */
+  function socialAccount() {
+    if (!state.account) return null;
+    const main = state.servers.find((s) => s.is_default) || serverById('geoventure') || state.servers[0];
+    const host = siteHost(instanceAuthUrl(main));
+    if (siteHost(state.account.site_url) === host) return state.account;
+    return state.accounts.accounts.find((a) => !a.needs_login && siteHost(a.site_url) === host) || state.account;
+  }
+  const socialKeyOf = (acc) => (acc ? `${siteHost(acc.site_url)}#${acc.id}` : null);
+  const socialInvoke = (cmd, args) => invoke(cmd, { ...args, account: socialKeyOf(socialAccount()) });
+
+  function socialStatusLine(p) {
+    if (!p) return '';
+    const parts = [STATUS_TEXT[p.status] || STATUS_TEXT.offline];
+    if (p.status && p.status !== 'offline') {
+      if (p.current_instance) parts.push(`${serverLabel(p.current_instance)}${p.current_channel === 'test' ? ' (Test)' : ''}`);
+      if (p.custom_status) parts.push(p.custom_status);
+    }
+    return parts.join(' · ');
+  }
+
+  function avatarNode(skinUrl, status) {
+    const img = el('img', { class: 'social-avatar', alt: '', src: safeHttps(skinUrl) || 'assets/img/icon.png' });
+    img.onerror = () => { img.onerror = null; img.src = 'assets/img/icon.png'; };
+    const dot = status ? el('span', { class: `presence-dot ${status}` }) : null;
+    return el('div', { class: 'social-avatar-wrap' }, [img, dot]);
+  }
+
+  /** Pseudo, site s'il diffère du mien, et une ligne d'information. */
+  function socialBody(p, line, crown = false) {
+    const mine = state.social && state.social.me && state.social.me.site_host;
+    return el('div', { class: 'social-item-body' }, [
+      el('div', { class: 'social-item-top' }, [
+        crown ? el('span', { class: 'party-crown', title: 'Chef du groupe', icon: 'star' }) : null,
+        el('strong', { text: p.username || '?', title: p.username || '' }),
+        p.site_host && p.site_host !== mine ? el('span', { class: 'account-site-tag', text: p.site_host }) : null,
+      ]),
+      line ? el('span', { class: 'social-status-line', text: line, title: line }) : null,
+    ]);
+  }
+
+  /** Bouton d'une liste : `fk` permet de rendre le focus après une mise à jour. */
+  const actionBtn = (fk, text, onclick, extra = {}) => el('button', { type: 'button', class: 'btn btn-small', text, onclick, dataset: { fk }, ...extra });
+  function confirmBtn(fk, text, onConfirm) {
+    const b = confirmButton(text, onConfirm);
+    b.type = 'button';
+    b.dataset.fk = fk;
+    return b;
+  }
+
+  /** Redessine une liste seulement si ses données ont changé, et garde le focus clavier. */
+  function renderList(box, data, build) {
+    const key = JSON.stringify([data, state.servers.map((s) => s.name), state.social && state.social.me && state.social.me.id]);
+    if (box.__key === key) return;
+    box.__key = key;
+    const active = box.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+    box.replaceChildren(...[].concat(build()).filter(Boolean));
+    if (active) box.querySelector(`[data-fk="${CSS.escape(active)}"]`)?.focus();
+  }
+
+  function resetSocial() {
+    state.social = null;
+    state.socialError = '';
+    state.chatPeerId = null;
+    state.chatChannel = 'party';
+    state.chatMessages = [];
+    socialMenuId = null;
+    chatShown = '';
+  }
+
+  function refreshSocialViews() {
+    updateSocialBadge();
+    renderPartyLaunchBanner();
+    if (state.page === 'social') renderSocialPage();
+  }
+
+  function applySocialSnapshot(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    state.socialError = '';
+    if (snap.unsupported) {
+      resetSocial();
+      state.socialUnsupported = snap.disabled ? 'disabled' : 'missing';
+      return refreshSocialViews();
+    }
+    state.socialUnsupported = false;
+    const prev = state.social;
+    state.social = snap;
+    const now = Date.parse(snap.server_time || '');
+    if (Number.isFinite(now)) state.socialClock = now - Date.now();
+
+    // Notifications du bureau (fenêtre masquée) : jamais en mode « Ne pas déranger ».
+    if (prev && settings.presenceMode !== 'dnd') {
+      const fresh = (list, before, id) => (list || []).find((x) => !(before || []).some((y) => y[id] === x[id]));
+      const req = fresh(snap.incoming_requests, prev.incoming_requests, 'friendship_id');
+      if (req) notifyDesktop('Nouvelle demande d’ami', `${req.profile?.username || 'Un joueur'} souhaite vous ajouter.`);
+      const inv = fresh(snap.party_invites, prev.party_invites, 'party_id');
+      if (inv) notifyDesktop('Invitation de groupe', `${inv.leader_name || 'Un ami'} vous invite à jouer sur ${serverLabel(inv.instance_slug)}.`);
+      const wrote = (snap.friends || []).find((f) => f.unread_count > ((prev.friends || []).find((x) => x.id === f.id)?.unread_count || 0));
+      if (wrote) notifyDesktop('Nouveau message', `${wrote.username} vous a écrit.`);
+    }
+    refreshSocialViews();
+  }
+
+  function updateSocialBadge() {
+    const badge = $('social-badge');
+    const s = state.account && state.social;
+    const count = s ? (s.incoming_requests || []).length + (s.party_invites || []).length + (Number(s.unread_dm_total) || 0) : 0;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', count <= 0);
+  }
+
+  function renderPartyLaunchBanner() {
+    const banner = $('party-launch-banner');
+    const party = state.social && state.social.party;
+    // Heure du panel : un PC mal réglé voit quand même la bannière.
+    const age = party && party.launch_requested_at ? Date.now() + (state.socialClock || 0) - Date.parse(party.launch_requested_at) : 0;
+    if (!party || party.is_leader || !party.launch_nonce || party.launch_nonce === state.seenLaunchNonce
+      || state.gameRunning || state.launching || age > 3 * 60 * 1000) {
+      banner.classList.add('hidden');
+      return;
+    }
+    const where = `${serverLabel(party.instance_slug)}${party.channel === 'test' ? ' (Test)' : ''}`;
+    setIconText($('party-launch-text'), 'rocket-launch', `Le groupe « ${party.name} » lance ${where}`);
+    const close = () => { state.seenLaunchNonce = party.launch_nonce; banner.classList.add('hidden'); };
+    $('btn-party-launch-accept').onclick = () => { close(); joinInstanceAndPlay(party.instance_slug, party.channel); };
+    $('btn-party-launch-dismiss').onclick = close;
+    if (lastSocialAlertKey !== party.launch_nonce) {
+      lastSocialAlertKey = party.launch_nonce;
+      if (settings.presenceMode !== 'dnd') notifyDesktop('Lancement du groupe', `Votre groupe lance ${where}.`);
+    }
+    banner.classList.remove('hidden');
+  }
+
+  async function socialHeartbeat(override = {}) {
+    const key = socialKeyOf(socialAccount());
+    if (key !== state.socialKey) { state.socialKey = key; resetSocial(); }
+    if (!key) { refreshSocialViews(); return null; }
+    try {
+      const snap = await socialInvoke('social_heartbeat', {
+        payload: {
+          activity_state: override.activity_state || (state.gameRunning ? 'in_game' : 'launcher'),
+          current_instance: settings.instance,
+          current_channel: settings.channel,
+          presence_mode: settings.presenceMode || 'online',
+          custom_status: settings.customStatus || '',
+        },
+      });
+      if (key !== state.socialKey) return null; // compte changé pendant l'appel
+      applySocialSnapshot(snap);
+      return snap;
+    } catch (err) {
+      if (key !== state.socialKey) return null;
+      if (!state.socialError) uiLog('warn', `Amis : ${errMsg(err)}`);
+      state.socialError = errMsg(err) || 'Service injoignable.';
+      refreshSocialViews();
+      return null;
+    }
+  }
+  /** Toutes les 15 s : un battement sur deux suffit quand rien ne presse (ni page ouverte, ni groupe). */
+  let socialTicks = 0;
+  function socialTick() {
+    socialTicks += 1;
+    if (state.page === 'social' || (state.social && state.social.party) || socialTicks % 2 === 0) socialHeartbeat();
+  }
+
+  async function joinInstanceAndPlay(instanceSlug, channel) {
+    if (state.launching || state.gameRunning) return toast('Fermez d’abord le jeu.');
+    if (!serverById(instanceSlug)) return toast('Ce serveur n’est pas disponible dans votre launcher.');
+    const ch = channel === 'test' ? 'test' : 'stable';
+    showPage('home');
+    await selectInstance(instanceSlug, { channel: ch, force: true, silent: true });
+    if (settings.channel !== ch) return toast('Vous n’avez pas accès au canal Test de ce serveur.');
+    const reason = playBlockReason();
+    if (reason) {
+      toast(reason);
+      const srv = currentServer();
+      if (srv && !instanceAllowsFallback(srv) && instanceNeedsOwnAccount(srv)) showLogin(null, instanceAuthUrl(srv));
+      return;
+    }
+    play(true);
+  }
+
+  /** Remplit un choix de serveur sans écraser ce que le joueur vient d'y sélectionner. */
+  function populateInstanceSelect(sel, selectedId, context = '') {
+    const key = JSON.stringify([state.servers.map((s) => [s.id, s.name]), selectedId, context]);
+    if (sel.__key === key) return;
+    sel.__key = key;
+    sel.replaceChildren(...state.servers.map((s) => el('option', { value: s.id, text: s.name })));
+    sel.value = serverById(selectedId) ? selectedId : (currentServer() || {}).id;
+  }
+
+  function loadSocialPage() {
+    renderSocialPage();
+    socialHeartbeat().then(() => loadSocialMessages());
+    clearInterval(socialChatTimer);
+    socialChatTimer = setInterval(() => {
+      if (state.page !== 'social') clearInterval(socialChatTimer);
+      else if (!document.hidden) loadSocialMessages();
+    }, 6000);
+  }
+
+  function renderSocialPage() {
+    const acc = socialAccount();
+    $('social-me-info').textContent = acc ? `${acc.username} · ${siteHost(acc.site_url)}` : 'Connectez-vous pour retrouver vos amis.';
+    $('social-presence-mode').value = settings.presenceMode || 'online';
+    if (document.activeElement !== $('social-custom-status')) $('social-custom-status').value = settings.customStatus || '';
+
+    const problem = state.socialUnsupported === 'disabled' ? 'Les amis et groupes sont désactivés pour le moment.'
+      : state.socialUnsupported ? 'Les amis et groupes ne sont pas encore disponibles.'
+        : state.socialError ? 'Connexion impossible : la liste peut être incomplète.' : '';
+    $('social-unavailable').classList.toggle('hidden', !problem);
+    $('social-unavailable-text').textContent = problem;
+    $('btn-social-retry').classList.toggle('hidden', !state.socialError);
+    $('social-grid').classList.toggle('hidden', !!state.socialUnsupported || !acc);
+
+    const snap = state.social || {};
+    renderSocialRequests(snap);
+    renderSocialFriends(snap);
+    renderSocialBlocked(snap);
+    renderPartyInvites(snap);
+    renderPartyCard(snap);
+    renderChatHeader();
+  }
+
+  function renderSocialRequests(snap) {
+    const incoming = snap.incoming_requests || [];
+    const outgoing = snap.outgoing_requests || [];
+    $('social-requests-card').classList.toggle('hidden', incoming.length + outgoing.length === 0);
+    $('social-requests-count').textContent = String(incoming.length + outgoing.length);
+    $('social-incoming-wrap').classList.toggle('hidden', incoming.length === 0);
+    $('social-outgoing-wrap').classList.toggle('hidden', outgoing.length === 0);
+
+    renderList($('social-incoming-list'), incoming, () => incoming.map((r) => el('li', { class: 'social-item' }, [
+      avatarNode(r.profile.skin_url),
+      socialBody(r.profile),
+      el('div', { class: 'social-item-actions' }, [
+        actionBtn(`ok${r.friendship_id}`, 'Accepter', () => friendAction({ action: 'accept', friendship_id: r.friendship_id }, `${r.profile.username} est maintenant votre ami.`), { class: 'btn btn-primary btn-small' }),
+        actionBtn(`no${r.friendship_id}`, 'Refuser', () => friendAction({ action: 'decline', friendship_id: r.friendship_id }, 'Demande refusée.')),
+        confirmBtn(`bl${r.friendship_id}`, 'Bloquer', () => friendAction({ action: 'block', target_id: r.profile.id }, `${r.profile.username} est bloqué.`)),
+      ]),
+    ])));
+    renderList($('social-outgoing-list'), outgoing, () => outgoing.map((r) => el('li', { class: 'social-item' }, [
+      avatarNode(r.profile.skin_url),
+      socialBody(r.profile),
+      el('div', { class: 'social-item-actions' }, [
+        actionBtn(`ca${r.friendship_id}`, 'Annuler', () => friendAction({ action: 'decline', friendship_id: r.friendship_id }, 'Demande annulée.')),
+      ]),
+    ])));
+  }
+
+  function renderSocialFriends(snap) {
+    const all = snap.friends || [];
+    const online = (f) => f.status && f.status !== 'offline';
+    $('social-friends-count').textContent = `${all.filter(online).length}/${all.length}`;
+    const list = all.filter((f) => (state.socialFilter === 'online' ? online(f) : state.socialFilter === 'in_game' ? f.status === 'in_game' : true));
+    // Une panne n'est pas une liste vide.
+    const empty = !state.social ? (state.socialError ? 'Liste indisponible.' : 'Chargement…')
+      : all.length ? 'Personne dans ce filtre.' : 'Aucun ami pour le moment.';
+
+    renderList($('social-friends-list'), [list, empty, socialMenuId], () => (list.length ? list.map(friendRow) : el('li', { class: 'muted small', text: empty })));
+  }
+
+  function friendRow(f) {
+    const open = socialMenuId === f.id;
+    return el('li', { class: `social-item${open ? ' open' : ''}` }, [
+      avatarNode(f.skin_url, f.status || 'offline'),
+      socialBody(f, socialStatusLine(f)),
+      el('div', { class: 'social-item-actions' }, [
+        f.status === 'in_game' && f.current_instance
+          ? actionBtn(`jo${f.id}`, 'Rejoindre', () => joinInstanceAndPlay(f.current_instance, f.current_channel), { class: 'btn btn-primary btn-small', title: `Rejoindre ${f.username}` })
+          : null,
+        el('button', {
+          type: 'button', class: 'btn btn-small btn-ico', icon: 'chat-bubble-left-right', dataset: { fk: `dm${f.id}` },
+          title: `Écrire à ${f.username}`, 'aria-label': `Écrire à ${f.username}`, onclick: () => openDmWith(f),
+        }, f.unread_count > 0 ? el('span', { class: 'unread-pill', text: f.unread_count > 99 ? '99+' : String(f.unread_count) }) : null),
+        el('button', {
+          type: 'button', class: 'btn btn-small btn-ico', icon: 'cog-6-tooth', dataset: { fk: `me${f.id}` },
+          title: 'Autres actions', 'aria-label': `Autres actions pour ${f.username}`, 'aria-expanded': String(open),
+          onclick: () => { socialMenuId = open ? null : f.id; renderSocialFriends(state.social || {}); },
+        }),
+      ]),
+      open ? el('div', { class: 'social-more' }, [
+        actionBtn(`in${f.id}`, 'Inviter dans le groupe', () => inviteFriendToParty(f)),
+        confirmBtn(`re${f.id}`, 'Retirer', () => friendAction({ action: 'remove', target_id: f.id }, `${f.username} n’est plus votre ami.`)),
+        confirmBtn(`bl${f.id}`, 'Bloquer', () => friendAction({ action: 'block', target_id: f.id }, `${f.username} est bloqué.`)),
+      ]) : null,
+    ]);
+  }
+
+  function renderSocialBlocked(snap) {
+    const blocked = snap.blocked || [];
+    $('social-blocked-card').classList.toggle('hidden', blocked.length === 0);
+    renderList($('social-blocked-list'), blocked, () => blocked.map((b) => el('li', { class: 'social-item' }, [
+      avatarNode(b.skin_url),
+      socialBody(b),
+      el('div', { class: 'social-item-actions' }, [
+        actionBtn(`un${b.id}`, 'Débloquer', () => friendAction({ action: 'unblock', target_id: b.id }, `${b.username} est débloqué.`)),
+      ]),
+    ])));
+  }
+
+  function renderPartyInvites(snap) {
+    const invites = snap.party_invites || [];
+    $('social-party-invites-card').classList.toggle('hidden', invites.length === 0);
+    renderList($('social-party-invites-list'), invites, () => invites.map((inv) => el('li', { class: 'social-item' }, [
+      socialBody({ username: inv.name || 'Groupe' }, `${inv.leader_name} · ${serverLabel(inv.instance_slug)} · ${inv.member_count}/${inv.max_members}`),
+      el('div', { class: 'social-item-actions' }, [
+        actionBtn(`ok${inv.party_id}`, 'Accepter', () => partyAction({ action: 'accept', party_id: inv.party_id }, 'Vous avez rejoint le groupe.'), { class: 'btn btn-primary btn-small' }),
+        actionBtn(`no${inv.party_id}`, 'Refuser', () => partyAction({ action: 'decline', party_id: inv.party_id }, 'Invitation refusée.')),
+      ]),
+    ])));
+  }
+
+  function renderPartyCard(snap) {
+    const party = snap.party;
+    $('social-no-party').classList.toggle('hidden', !!party);
+    $('social-active-party').classList.toggle('hidden', !party);
+    $('party-code-btn').classList.toggle('hidden', !party);
+    if (!party) {
+      populateInstanceSelect($('party-create-instance'), settings.instance);
+      return;
+    }
+
+    const codeBtn = $('party-code-btn');
+    if (codeBtn.textContent !== party.code) setIconText(codeBtn, 'link', party.code);
+    codeBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(party.code); toast('Code du groupe copié.'); } catch (_) { toast(`Code : ${party.code}`); }
+    };
+    $('party-name').textContent = party.name || 'Groupe';
+    $('party-count').textContent = `${(party.members || []).length}/${party.max_members || 8}`;
+
+    const instSel = $('party-instance-select');
+    const chSel = $('party-channel-select');
+    const badge = $('party-instance-badge');
+    instSel.classList.toggle('hidden', !party.is_leader);
+    chSel.classList.toggle('hidden', !party.is_leader);
+    badge.classList.toggle('hidden', !!party.is_leader);
+    if (party.is_leader) {
+      populateInstanceSelect(instSel, party.instance_slug, party.id);
+      const chKey = `${party.id}:${party.channel}`;
+      if (chSel.__key !== chKey) { chSel.__key = chKey; chSel.value = party.channel || 'stable'; }
+    }
+    badge.textContent = `${serverLabel(party.instance_slug)}${party.channel === 'test' ? ' (Test)' : ''}`;
+    $('btn-party-launch').classList.toggle('hidden', !party.is_leader);
+    $('btn-party-sync').classList.toggle('hidden', !!party.is_leader);
+
+    const meId = snap.me && snap.me.id;
+    renderList($('party-members-list'), [party.id, party.is_leader, party.members], () => (party.members || []).map((m) => el('li', { class: 'social-item' }, [
+      avatarNode(m.skin_url, m.status || 'offline'),
+      socialBody(m, socialStatusLine(m), m.is_leader),
+      party.is_leader && m.id !== meId ? el('div', { class: 'social-item-actions' }, [
+        confirmBtn(`ch${m.id}`, 'Nommer chef', () => partyAction({ action: 'transfer', party_id: party.id, target_id: m.id }, `${m.username} est maintenant chef du groupe.`)),
+        confirmBtn(`ki${m.id}`, 'Exclure', () => partyAction({ action: 'kick', party_id: party.id, target_id: m.id }, `${m.username} est exclu du groupe.`)),
+      ]) : null,
+    ])));
+
+    const invited = party.invited || [];
+    $('party-invited-wrap').classList.toggle('hidden', invited.length === 0);
+    renderList($('party-invited-list'), [party.id, party.is_leader, invited], () => invited.map((inv) => el('li', { class: 'social-item' }, [
+      avatarNode(inv.skin_url),
+      socialBody(inv),
+      party.is_leader ? el('div', { class: 'social-item-actions' }, [
+        actionBtn(`ci${inv.id}`, 'Annuler', () => partyAction({ action: 'kick', party_id: party.id, target_id: inv.id }, 'Invitation annulée.')),
+      ]) : null,
+    ])));
+  }
+
+  // --- Messagerie ------------------------------------------------------------
+  /** Discussion choisie, ou null si elle n'est plus possible (groupe quitté, ami retiré). */
+  function chatTarget() {
+    const s = state.social || {};
+    if (state.chatChannel === 'party') return s.party ? { key: `party:${s.party.id}`, channel: 'party', party_id: s.party.id, peer_id: null, label: s.party.name } : null;
+    const peer = (s.friends || []).find((f) => f.id === state.chatPeerId);
+    return peer ? { key: `dm:${peer.id}`, channel: 'dm', party_id: null, peer_id: peer.id, label: peer.username } : null;
+  }
+
+  function renderChatHeader() {
+    const target = chatTarget();
+    document.querySelectorAll('#social-chat-tabs .seg-btn').forEach((b) => {
+      const active = b.dataset.chat === state.chatChannel;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    $('chat-peer-label').textContent = target ? target.label : '';
+    $('social-chat-input').disabled = !target;
+    $('btn-chat-send').disabled = !target;
+    const key = target ? target.key : `none:${state.chatChannel}`;
+    if (chatShown === key) return;
+    chatShown = key;
+    state.chatMessages = [];
+    $('social-chat-messages').replaceChildren(el('p', {
+      class: 'muted small',
+      text: target ? 'Chargement…' : state.chatChannel === 'party' ? 'Rejoignez un groupe pour lui écrire.' : 'Choisissez un ami dans la liste pour lui écrire.',
+    }));
+  }
+
+  function chatNode(m) {
+    const mine = state.social && state.social.me && m.sender_id === state.social.me.id;
+    const at = m.created_at ? new Date(m.created_at) : null;
+    const hm = { hour: '2-digit', minute: '2-digit' };
+    const time = !at ? '' : at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString(LOCALE, hm)
+      : at.toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', ...hm });
+    let armed = 0;
+    const report = mine ? null : el('button', {
+      type: 'button', class: 'chat-report', icon: 'flag', title: 'Signaler ce message', 'aria-label': 'Signaler ce message',
+      onclick: async (e) => {
+        const btn = e.currentTarget;
+        if (Date.now() > armed) { armed = Date.now() + 5000; toast('Cliquez encore pour signaler ce message à l’équipe.'); return; }
+        armed = 0;
+        try { await socialInvoke('social_message_report', { messageId: m.id }); btn.remove(); toast('Message signalé à l’équipe.'); } catch (err) { toast(errMsg(err)); }
+      },
+    });
+    return el('div', { class: `chat-msg${mine ? ' mine' : ''}` }, [
+      el('div', { class: 'chat-msg-head' }, [
+        el('strong', { text: m.sender_name || '?' }),
+        el('span', { class: 'muted', text: time }),
+        report,
+      ]),
+      el('div', { class: 'chat-msg-body', text: m.body || '' }),
+    ]);
+  }
+
+  /** Ajoute les nouveaux messages ; ne descend que si l'on était déjà en bas (ou si l'on vient d'écrire). */
+  function appendChatMessages(list, forceDown = false) {
+    const box = $('social-chat-messages');
+    const known = new Set(state.chatMessages.map((m) => m.id));
+    const fresh = list.filter((m) => m && !known.has(m.id));
+    const first = state.chatMessages.length === 0;
+    if (first && !fresh.length) {
+      box.replaceChildren(el('p', { class: 'muted small', text: 'Aucun message pour le moment.' }));
+      return;
+    }
+    if (!fresh.length) return;
+    const atBottom = first || forceDown || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    if (first) box.replaceChildren();
+    state.chatMessages.push(...fresh);
+    box.append(...fresh.map(chatNode));
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadSocialMessages() {
+    renderChatHeader();
+    const target = chatTarget();
+    if (!target || state.socialUnsupported) return;
+    const last = state.chatMessages.reduce((n, m) => Math.max(n, Number(m.id) || 0), 0);
+    try {
+      const res = await socialInvoke('social_messages_get', { payload: { channel: target.channel, party_id: target.party_id, peer_id: target.peer_id, after_id: last || null } });
+      if (chatShown !== target.key) return; // discussion changée pendant l'appel
+      appendChatMessages(Array.isArray(res && res.messages) ? res.messages : []);
+      const f = target.peer_id && ((state.social && state.social.friends) || []).find((x) => x.id === target.peer_id);
+      if (f && f.unread_count > 0) {
+        state.social.unread_dm_total = Math.max(0, (state.social.unread_dm_total || 0) - f.unread_count);
+        f.unread_count = 0;
+        updateSocialBadge();
+        renderSocialFriends(state.social);
+      }
+    } catch (_) {
+      if (chatShown === target.key && !state.chatMessages.length) {
+        $('social-chat-messages').replaceChildren(el('p', { class: 'muted small', text: 'Messages indisponibles. Nouvel essai dans un instant.' }));
+      }
+    }
+  }
+
+  function openDmWith(friend) {
+    state.chatChannel = 'dm';
+    state.chatPeerId = friend.id;
+    loadSocialMessages();
+    $('social-chat-input').focus();
+  }
+
+  // --- Actions ---------------------------------------------------------------
+  async function friendAction(payload, okMsg) {
+    try {
+      const res = await socialInvoke('social_friend_action', { payload });
+      if (res && Array.isArray(res.choices)) { // même pseudo sur plusieurs sites : au joueur de choisir
+        showSearchResults(res.choices.map((c) => ({ ...c, relation: 'none' })));
+        toast(res.error || 'Choisissez le bon joueur dans la liste.');
+        return false;
+      }
+      if (res && res.snapshot) applySocialSnapshot(res.snapshot);
+      else await socialHeartbeat();
+      toast(res && res.accepted ? 'Vous êtes maintenant amis.' : okMsg);
+      $('social-search-results').classList.add('hidden');
+      return true;
+    } catch (err) { toast(errMsg(err)); return false; }
+  }
+
+  async function partyAction(payload, okMsg) {
+    try {
+      const res = await socialInvoke('social_party_action', { payload });
+      if (res && res.snapshot) applySocialSnapshot(res.snapshot);
+      else await socialHeartbeat();
+      if (okMsg) toast(okMsg);
+      if (state.page === 'social') loadSocialMessages();
+      return res;
+    } catch (err) { toast(errMsg(err)); return null; }
+  }
+
+  async function inviteFriendToParty(friend) {
+    let party = state.social && state.social.party;
+    if (!party) {
+      await partyAction({ action: 'create', name: '', instance_slug: settings.instance, channel: settings.channel }, null);
+      party = state.social && state.social.party;
+    }
+    if (party) await partyAction({ action: 'invite', party_id: party.id, target_id: friend.id }, `Invitation envoyée à ${friend.username}.`);
+  }
+
+  function showSearchResults(list, emptyText = 'Aucun joueur trouvé.') {
+    const box = $('social-search-results');
+    const LABELS = { friend: ['badge ok', 'Ami'], pending_out: ['badge', 'En attente'], blocked: ['badge err', 'Bloqué'] };
+    box.replaceChildren(...(list.length ? list.map((u) => {
+      const label = LABELS[u.relation];
+      return el('div', { class: 'social-item' }, [
+        avatarNode(u.skin_url),
+        // Le site est toujours écrit ici : c'est ce qui distingue deux homonymes.
+        socialBody({ username: u.username }, u.site_host),
+        label ? el('span', { class: label[0], text: label[1] })
+          : actionBtn(`ad${u.id}`, u.relation === 'pending_in' ? 'Accepter' : 'Ajouter', () => friendAction({ action: 'request', target_id: u.id }, `Demande envoyée à ${u.username}.`), { class: 'btn btn-primary btn-small' }),
+      ]);
+    }) : [el('p', { class: 'muted small', text: emptyText })]));
+    box.classList.remove('hidden');
+  }
+
+  async function runSocialSearch() {
+    const q = $('social-search-input').value.trim();
+    const seq = ++socialSearchSeq;
+    if (q.length < 2) { $('social-search-results').classList.add('hidden'); return; }
+    try {
+      const res = await socialInvoke('social_search', { query: q });
+      if (seq === socialSearchSeq) showSearchResults((res && Array.isArray(res.results)) ? res.results : []);
+    } catch (_) {
+      if (seq === socialSearchSeq) showSearchResults([], 'Recherche indisponible.');
+    }
+  }
+
+  $('social-search-input').addEventListener('input', () => {
+    clearTimeout(socialSearchTimer);
+    socialSearchTimer = setTimeout(runSocialSearch, 350);
+  });
+  $('social-add-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearTimeout(socialSearchTimer);
+    socialSearchSeq += 1;
+    const username = $('social-search-input').value.trim();
+    if (username.length < 2) return toast('Entrez un pseudo (2 caractères minimum).');
+    if (await friendAction({ action: 'request', username }, `Demande envoyée à ${username}.`)) $('social-search-input').value = '';
+  });
+
+  $('social-presence-mode').addEventListener('change', () => {
+    settings.presenceMode = $('social-presence-mode').value;
+    saveSettings();
+    socialHeartbeat();
+  });
+  $('social-status-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    settings.customStatus = $('social-custom-status').value.trim().slice(0, 120);
+    saveSettings();
+    socialHeartbeat();
+    toast('Statut mis à jour.');
+  });
+  const refreshSocial = () => socialHeartbeat().then(() => loadSocialMessages());
+  $('btn-social-refresh').addEventListener('click', refreshSocial);
+  $('btn-social-retry').addEventListener('click', refreshSocial);
+
+  document.querySelectorAll('#social-friends-filter .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    state.socialFilter = b.dataset.filter;
+    document.querySelectorAll('#social-friends-filter .seg-btn').forEach((x) => {
+      x.classList.toggle('active', x === b);
+      x.setAttribute('aria-selected', String(x === b));
+    });
+    renderSocialFriends(state.social || {});
+  }));
+  // Onglets : flèches gauche et droite.
+  for (const id of ['social-friends-filter', 'social-chat-tabs']) {
+    $(id).addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const tabs = [...$(id).querySelectorAll('.seg-btn')];
+      const next = tabs[(tabs.indexOf(document.activeElement) + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus();
+      next.click();
+    });
+  }
+
+  const partyEntered = (res) => { if (res && res.ok) { state.chatChannel = 'party'; loadSocialMessages(); } return !!(res && res.ok); };
+  $('social-party-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const instance = $('party-create-instance').value || settings.instance;
+    const channel = instance === settings.instance ? settings.channel : 'stable';
+    const res = await partyAction({ action: 'create', name: $('party-create-name').value.trim(), instance_slug: instance, channel }, 'Groupe créé.');
+    if (partyEntered(res)) $('party-create-name').value = '';
+  });
+  $('social-party-join-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = $('party-join-code').value.trim();
+    if (!code) return;
+    if (partyEntered(await partyAction({ action: 'join_code', code }, 'Vous avez rejoint le groupe.'))) $('party-join-code').value = '';
+  });
+  const currentParty = () => (state.social && state.social.party) || null;
+  for (const id of ['party-instance-select', 'party-channel-select']) {
+    $(id).addEventListener('change', async () => {
+      const p = currentParty();
+      if (!p || !p.is_leader) return;
+      const res = await partyAction({ action: 'update_instance', party_id: p.id, instance_slug: $('party-instance-select').value, channel: $('party-channel-select').value }, 'Serveur du groupe modifié.');
+      // Refusé : on réaffiche le vrai choix du groupe.
+      if (!res) { $('party-instance-select').__key = null; $('party-channel-select').__key = null; renderSocialPage(); }
+    });
+  }
+  $('btn-party-launch').addEventListener('click', async () => {
+    const p = currentParty();
+    if (!p || !p.is_leader) return;
+    const res = await partyAction({ action: 'launch', party_id: p.id, instance_slug: p.instance_slug, channel: p.channel || 'stable' }, 'Le groupe est prévenu.');
+    if (res && res.ok) {
+      if (res.launch_nonce) state.seenLaunchNonce = res.launch_nonce;
+      joinInstanceAndPlay(p.instance_slug, p.channel);
+    }
+  });
+  $('btn-party-sync').addEventListener('click', () => {
+    const p = currentParty();
+    if (p) joinInstanceAndPlay(p.instance_slug, p.channel);
+  });
+  $('btn-party-leave').addEventListener('click', () => {
+    const p = currentParty();
+    if (p) partyAction({ action: 'leave', party_id: p.id }, 'Vous avez quitté le groupe.');
+  });
+
+  document.querySelectorAll('#social-chat-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    state.chatChannel = b.dataset.chat;
+    loadSocialMessages();
+  }));
+  $('social-chat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('social-chat-input');
+    const body = input.value.trim();
+    const target = chatTarget();
+    if (!body || !target) return;
+    input.value = '';
+    try {
+      const res = await socialInvoke('social_messages_send', { payload: { channel: target.channel, party_id: target.party_id, peer_id: target.peer_id, body } });
+      // On relit la suite depuis le dernier message affiché : rien n'est sauté si l'autre a écrit entre-temps.
+      if (chatShown === target.key) {
+        await loadSocialMessages();
+        if (res && res.message) appendChatMessages([res.message], true);
+        const box = $('social-chat-messages');
+        box.scrollTop = box.scrollHeight;
+      }
+    } catch (err) {
+      if (!input.value) input.value = body;
+      toast(errMsg(err));
+    }
+  });
+
+  // ===========================================================================
   // Démarrage
   // ===========================================================================
   async function listenAll() {
@@ -1921,6 +2803,7 @@
     const restored = await invoke('azuriom_restore_session', { fallbackSiteUrl: siteUrl() }).catch(() => null);
     await refreshAccounts();
     renderAccount(restored && restored.account ? restored.account : null);
+    await syncAccountForInstance(true);
     await loadSystem();
     $('preload').classList.add('done');
     // Aperçu de l'UI Studio (panel) : l'éditeur envoie chaque modification. Absent dans le vrai launcher.
@@ -1932,11 +2815,12 @@
     }
 
     loadStatuses(); loadNotifications(); loadGameEvents(); loadAchievements(); loadNews(); loadLauncherContent();
-    loadAffluence(); renderVideo(); loadWonder(); updatePresence('launcher'); showWhatsNew();
+    loadAffluence(); renderVideo(); loadWonder(); updatePresence('launcher'); socialHeartbeat(); showWhatsNew();
     if (settings.telemetry === true) track('launch'); else setTimeout(askConsent, 4000);
     checkUpdate(true);
     setInterval(renderGameEvents, 1000);
     setInterval(loadStatuses, 60000);
+    setInterval(socialTick, 15000);
     setInterval(loadNotifications, 5 * 60000);
     setInterval(loadGameEvents, 5 * 60000);
     setInterval(loadNews, 15 * 60000);
